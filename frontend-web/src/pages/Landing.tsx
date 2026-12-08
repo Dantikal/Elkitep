@@ -63,6 +63,7 @@ export function Landing({ loggedIn }: { loggedIn: boolean }) {
         <StoreButton href={APK_URL} icon={<AndroidIcon />} small="APK жүктөп алуу" big="Android" />
         <StoreButton href={IOS_URL} icon={<AppleIcon />} small="Жүктөп алуу" big="iOS" />
       </div>
+      {!!APK_URL && <p className="muted" style={{ maxWidth: 580, margin: '18px auto 0', lineHeight: 1.6 }}>Android 1.1.0. Мурунку версия орнотулган болсо, аны өчүрүп, жаңы APK орнотуңуз. Андан кийин мурдагы аккаунтуңуз менен кириңиз. Кийинки жаңыртууларды тиркемедеги «Жаңыртууну текшерүү» баскычы аркылуу текшере аласыз.</p>}
       {!APK_URL && !IOS_URL && <p className="muted">Колдонмо жакында жүктөп алууга жеткиликтүү болот.</p>}
     </main>
     <footer className="footer">© {new Date().getFullYear()} {appName}</footer>

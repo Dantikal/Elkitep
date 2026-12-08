@@ -1,0 +1,13 @@
+// React Native 0.83 ships Foojay 0.5, which references an API removed in Gradle 9.
+// Use the Gradle-9-compatible resolver without modifying installed dependencies.
+beforeSettings { settings ->
+    settings.pluginManagement {
+        resolutionStrategy {
+            eachPlugin {
+                if (requested.id.id == 'org.gradle.toolchains.foojay-resolver-convention') {
+                    useVersion('1.0.0')
+                }
+            }
+        }
+    }
+}

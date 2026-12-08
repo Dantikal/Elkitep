@@ -8,18 +8,24 @@ from rest_framework.views import APIView
 from rest_framework.exceptions import PermissionDenied
 from .models import User
 from .serializers import RegistrationSerializer, ProfileSerializer
+from .throttling import LoginIPThrottle, LoginAccountThrottle, RegistrationIPThrottle, RegistrationAccountThrottle
 
 class RegisterView(generics.CreateAPIView):
     serializer_class = RegistrationSerializer
     permission_classes = [AllowAny]
+    throttle_classes = [RegistrationIPThrottle, RegistrationAccountThrottle]
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         serializer.save()
-        return Response({"message": "Өтүнмө жөнөтүлдү. Администратордун макулдугун күтүңүз."}, status=status.HTTP_201_CREATED)
+        message = ('Өтүнмө жөнөтүлдү. Курстун башчысынын же администратордун макулдугун күтүңүз.'
+                   if serializer.instance.registration_course_id else
+                   'Өтүнмө жөнөтүлдү. Администратордун макулдугун күтүңүз.')
+        return Response({"message": message}, status=status.HTTP_201_CREATED)
 
 class LoginView(APIView):
     permission_classes = [AllowAny]
+    throttle_classes = [LoginIPThrottle, LoginAccountThrottle]
     def post(self, request):
         email, password = request.data.get("email"), request.data.get("password")
         if not isinstance(email, str) or not isinstance(password, str):
@@ -36,9 +42,16 @@ class MeView(APIView):
 
 class PhotoView(APIView):
     def get(self, request):
-        if not request.user.photo:
+        if not request.user.photo or not request.user.photo.storage.exists(request.user.photo.name):
             raise Http404
-        return FileResponse(request.user.photo.open("rb"))
+        response = FileResponse(request.user.photo.open("rb"))
+        response['Cache-Control'] = 'private, no-store'
+        return response
+
+class MyCourseProgress(APIView):
+    def get(self, request):
+        from .module_results import learning_results
+        return Response(learning_results([request.user])[request.user.pk])
 
 class UnitUsersView(APIView):
     def get(self, request):

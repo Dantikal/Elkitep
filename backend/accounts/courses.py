@@ -31,6 +31,15 @@ class ApprovedUser(BasePermission):
         user = request.user
         return bool(user.is_authenticated and (user.is_superuser or user.status == 'approved'))
 
+class RegistrationCourses(APIView):
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        courses = CourseSection.objects.filter(parent__isnull=True, owner__role='course_head',
+            owner__is_active=True, owner__status='approved').select_related('owner').order_by('title', 'id')
+        return Response([{'id': course.id, 'title': course.title, 'head_study_number': course.owner.study_number}
+                         for course in courses])
+
 
 def course_of(section):
     # Courses are at most two levels deep: course -> topic.

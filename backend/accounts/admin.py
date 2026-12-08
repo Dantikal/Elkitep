@@ -1,19 +1,24 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin
 from rest_framework.authtoken.models import Token
-from .models import User, AboutApp, AboutTeamPhoto
+from django.db import transaction
+from .models import User, AboutApp, AboutTeamPhoto, CourseEnrollment
 
 @admin.register(User)
 class AccountAdmin(UserAdmin):
     list_display = ["email", "study_number", "military_unit", "training_category", "role", "status", "is_active"]
     list_filter = ["status", "is_active", "training_category"]
     search_fields = ["email", "study_number", "military_unit"]
-    fieldsets = UserAdmin.fieldsets + (("Өтүнмө", {"fields": ("study_number", "military_unit", "training_category", "role", "photo", "status")}),)
+    fieldsets = UserAdmin.fieldsets + (("Өтүнмө", {"fields": ("study_number", "military_unit", "training_category", "role", "photo", "status", "registration_course")}),)
     add_fieldsets = UserAdmin.add_fieldsets + (("Өтүнмө", {"fields": ("email", "study_number", "military_unit", "training_category", "role", "status")}),)
     actions = ["approve", "reject"]
     @admin.action(description="Одобрить выбранные заявки")
+    @transaction.atomic
     def approve(self, request, queryset):
-        queryset.filter(is_superuser=False).update(status="approved", is_active=True)
+        users = queryset.filter(is_superuser=False)
+        users.update(status="approved", is_active=True)
+        for user in users.exclude(registration_course=None):
+            CourseEnrollment.objects.get_or_create(user=user, course_id=user.registration_course_id)
     @admin.action(description="Отклонить выбранные заявки")
     def reject(self, request, queryset):
         users = queryset.filter(is_superuser=False)
@@ -25,6 +30,8 @@ class AccountAdmin(UserAdmin):
         super().save_model(request, obj, form, change)
         if not obj.is_active:
             Token.objects.filter(user=obj).delete()
+        elif obj.status == 'approved' and obj.registration_course_id:
+            CourseEnrollment.objects.get_or_create(user=obj, course_id=obj.registration_course_id)
 
 
 class AboutTeamPhotoInline(admin.StackedInline):

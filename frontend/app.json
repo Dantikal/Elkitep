@@ -2,7 +2,7 @@
   "expo": {
     "name": "КУТ БИЛИМ 1.0",
     "slug": "kut-bilim",
-    "version": "1.0.1",
+    "version": "1.1.6",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "ios": {
@@ -11,11 +11,12 @@
     },
     "android": {
       "package": "kg.kutbilim.mobile",
+      "permissions": ["android.permission.REQUEST_INSTALL_PACKAGES"],
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#00402b"
       },
-      "versionCode": 2
+      "versionCode": 9
     },
     "plugins": [
       [
@@ -27,7 +28,8 @@
         }
       ],
       "expo-secure-store",
-      "expo-font"
+      "expo-font",
+      "./plugins/withReleaseSigning"
     ],
     "icon": "./assets/icon.png",
     "extra": {

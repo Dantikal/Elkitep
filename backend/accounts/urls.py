@@ -1,7 +1,10 @@
 from django.urls import include, path
+from .views import MyCourseProgress
 from .views import RegisterView, LoginView, MeView, LogoutView, PhotoView, UnitUsersView
 from . import courses
-urlpatterns = [path("admin/", include("administration.urls")), path("register/", RegisterView.as_view()), path("login/", LoginView.as_view()), path("me/", MeView.as_view()), path("photo/", PhotoView.as_view()), path("logout/", LogoutView.as_view()), path("unit/users/", UnitUsersView.as_view())]
+urlpatterns = [path('registration-courses/', courses.RegistrationCourses.as_view())]
+urlpatterns += [path('course-progress/', MyCourseProgress.as_view())]
+urlpatterns += [path("admin/", include("administration.urls")), path("register/", RegisterView.as_view()), path("login/", LoginView.as_view()), path("me/", MeView.as_view()), path("photo/", PhotoView.as_view()), path("logout/", LogoutView.as_view()), path("unit/users/", UnitUsersView.as_view())]
 
 from .training import TopicList, TopicDetail, SubjectTopicList, SubjectTopicDetail, SubjectTopicMaterialList, MaterialList, MaterialDetail, MaterialFile, MaterialFileLink
 urlpatterns += [path("training/2026/sections/<str:section>/<str:category>/months/<int:month>/topics/", TopicList.as_view()), path("training/2026/<str:category>/months/<int:month>/topics/", TopicList.as_view()), path("training/materials/<int:pk>/file-link/", MaterialFileLink.as_view()), path("training/2026/months/<int:month>/topics/", TopicList.as_view()), path("training/topics/<int:topic_id>/", TopicDetail.as_view()), path("training/topics/<int:topic_id>/materials/", MaterialList.as_view()), path("training/subjects/<int:subject_id>/topics/", SubjectTopicList.as_view()), path("training/subject-topics/<int:pk>/", SubjectTopicDetail.as_view()), path("training/subject-topics/<int:subject_topic_id>/materials/", SubjectTopicMaterialList.as_view()), path("training/materials/<int:pk>/", MaterialDetail.as_view()), path("training/materials/<int:pk>/file/", MaterialFile.as_view())]

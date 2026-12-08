@@ -27,3 +27,4 @@ deploy/**/downloads/
 .DS_Store
 frontend/android/
 frontend/ios/
+*.log

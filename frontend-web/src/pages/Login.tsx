@@ -16,7 +16,7 @@ export function Login({ onLogin }: { onLogin: (token: string, user: Profile) => 
       const res = await api<{ token: string; user: Profile }>('login', { method: 'POST', body: JSON.stringify({ email, password }) });
       if (!canUseWeb(res.user)) {
         await api('logout', { method: 'POST' }, res.token).catch(() => undefined);
-        setError('Веб-кабинет администратор жана курстун башчысы үчүн гана жеткиликтүү.');
+        setError('Веб-кабинет администратор, орун басар жана курстун башчысы үчүн жеткиликтүү.');
         return;
       }
       onLogin(res.token, res.user);
@@ -35,7 +35,7 @@ export function Login({ onLogin }: { onLogin: (token: string, user: Profile) => 
       <form className="login-card" onSubmit={submit}>
         <img src="/logo.webp" alt="" className="login-logo" />
         <h1>{appName}</h1>
-        <p className="muted">Администратор жана курстун башчысы үчүн кирүү</p>
+        <p className="muted">Администратор, орун басар жана курстун башчысы үчүн кирүү</p>
         <label>Gmail / Email<input type="email" autoComplete="username" autoFocus required value={email} onChange={e => setEmail(e.target.value)} /></label>
         <label>Сырсөз<input type="password" autoComplete="current-password" required value={password} onChange={e => setPassword(e.target.value)} /></label>
         {error && <div className="alert" role="alert">{error}</div>}

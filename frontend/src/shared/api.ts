@@ -1,6 +1,6 @@
 import { Platform } from 'react-native';
 export const API_URL = (process.env.EXPO_PUBLIC_API_URL || (Platform.OS === 'android' ? 'http://10.0.2.2:8000/api/auth' : 'http://localhost:8000/api/auth')).replace(/\/$/, '');
-export type Profile = { id: number; role: 'user' | 'doctor' | 'deputy' | 'course_head'; email: string; study_number: string; military_unit: string; is_superuser: boolean; training_category: 'officers' | 'warrant-sergeants' };
+export type Profile = { id: number; has_photo?: boolean; full_name?: string; role: 'user' | 'doctor' | 'deputy' | 'course_head'; email: string; study_number: string; military_unit: string; is_superuser: boolean; training_category: 'officers' | 'warrant-sergeants' };
 export async function api<T>(path: string, options: RequestInit = {}, token?: string): Promise<T> {
   const [route, query] = path.split('?');
   const url = `${API_URL}/${route.replace(/\/$/, '')}/${query ? `?${query}` : ''}`;

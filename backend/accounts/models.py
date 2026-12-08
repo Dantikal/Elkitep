@@ -14,6 +14,7 @@ class User(AbstractUser):
     military_unit = models.CharField("Аскер бөлүк", max_length=150)
     photo = models.ImageField("Сүрөт", upload_to="profiles/%Y/%m/", blank=True)
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING)
+    registration_course = models.ForeignKey('CourseSection', null=True, blank=True, on_delete=models.SET_NULL, related_name='registration_applications')
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = ["username", "study_number"]
 

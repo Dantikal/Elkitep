@@ -7,50 +7,118 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from accounts.models import User, QuizAttempt, CourseReferral
+from accounts.models import User, QuizAttempt, CourseReferral, CourseEnrollment, CourseSection
 from django.utils import timezone
 from accounts.units import MILITARY_UNITS
-from .permissions import IsAdministrator
+from .permissions import IsAdministrator, CanReviewApplications, reviewable_applications
 from .serializers import ApplicationSerializer, DecisionSerializer
+from .serializers import UserAccountUpdateSerializer
+from django.contrib.admin.models import LogEntry, CHANGE
+from django.contrib.contenttypes.models import ContentType
+from django.db import IntegrityError
+import json
+from accounts.throttling import AccountEditThrottle
+from accounts.module_results import learning_results
+
+
+class UserAccountView(APIView):
+    permission_classes = [CanReviewApplications]
+    throttle_classes = [AccountEditThrottle]
+
+    def get(self, request, pk):
+        user = get_object_or_404(reviewable_applications(request.user).select_related('registration_course'), pk=pk)
+        learning = learning_results([user], request.user)
+        return Response({**ApplicationSerializer(user, context={'learning': learning}).data, 'learning': learning[user.pk]})
+
+    @transaction.atomic
+    def patch(self, request, pk):
+        user = get_object_or_404(reviewable_applications(request.user).select_for_update(), pk=pk)
+        if user.registration_course_id:
+            course = get_object_or_404(CourseSection.objects.select_for_update(), pk=user.registration_course_id)
+            if request.user.role == 'course_head' and not request.user.is_superuser and course.owner_id != request.user.id:
+                raise Http404
+        serializer = UserAccountUpdateSerializer(user, data=request.data, context={'request': request})
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        fields, changes = [], []
+        revoke = False
+        if 'full_name' in data:
+            user.first_name, user.last_name = data['full_name'], ''
+            fields += ['first_name', 'last_name']
+            changes.append('full_name')
+        if 'email' in data and data['email'] != user.email:
+            user.email = data['email']
+            fields.append('email'); changes.append('email'); revoke = True
+        if 'new_password' in data:
+            user.set_password(data['new_password'])
+            fields.append('password'); changes.append('password'); revoke = True
+        try:
+            if fields:
+                user.save(update_fields=fields)
+        except IntegrityError:
+            raise ValidationError({'email': 'Бул почта башка аккаунтта колдонулат.'})
+        if revoke:
+            Token.objects.filter(user=user).delete()
+        if changes:
+            LogEntry.objects.create(user_id=request.user.pk, content_type=ContentType.objects.get_for_model(User),
+                object_id=str(user.pk), object_repr=user.email[:200], action_flag=CHANGE,
+                change_message=json.dumps([{'changed': {'fields': changes}}]))
+        return Response(ApplicationSerializer(user, context={'learning': learning_results([user], request.user)}).data)
 
 class ApplicationPagination(PageNumberPagination):
     page_size = 20
 
 class ApplicationsView(generics.ListAPIView):
-    permission_classes = [IsAdministrator]
+    permission_classes = [CanReviewApplications]
     serializer_class = ApplicationSerializer
     pagination_class = ApplicationPagination
 
+    def get_serializer(self, *args, **kwargs):
+        if args and kwargs.get('many'):
+            users = list(args[0])
+            kwargs['context'] = {**self.get_serializer_context(), 'learning': learning_results(users, self.request.user)}
+            args = (users, *args[1:])
+        return super().get_serializer(*args, **kwargs)
+
     def get_queryset(self):
-        queryset = User.objects.filter(is_staff=False, is_superuser=False).order_by('-date_joined', '-id')
+        queryset = reviewable_applications(self.request.user).select_related('registration_course').order_by('-date_joined', '-id')
         selected = self.request.query_params.get('status', 'pending')
         if selected not in ['pending', 'approved', 'rejected', 'all']:
             raise ValidationError({'status': 'Өтүнмөнүн абалы туура эмес.'})
         return queryset if selected == 'all' else queryset.filter(status=selected)
 
 class DecisionView(APIView):
-    permission_classes = [IsAdministrator]
+    permission_classes = [CanReviewApplications]
 
     @transaction.atomic
     def post(self, request, pk):
         serializer = DecisionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        user = get_object_or_404(User.objects.select_for_update(), pk=pk, is_staff=False, is_superuser=False)
+        user = get_object_or_404(reviewable_applications(request.user).select_for_update(), pk=pk)
+        # Lock the course too, so ownership cannot change during a decision.
+        if user.registration_course_id:
+            course = get_object_or_404(CourseSection.objects.select_for_update(), pk=user.registration_course_id)
+            if request.user.role == 'course_head' and not request.user.is_superuser and course.owner_id != request.user.id:
+                raise Http404
         user.status = serializer.validated_data['decision']
         user.is_active = user.status == User.Status.APPROVED
         user.save(update_fields=['status', 'is_active'])
         if not user.is_active:
             Token.objects.filter(user=user).delete()
-        return Response(ApplicationSerializer(user).data)
+        elif user.registration_course_id:
+            CourseEnrollment.objects.get_or_create(course_id=user.registration_course_id, user=user)
+        return Response(ApplicationSerializer(user, context={'learning': learning_results([user], request.user)}).data)
 
 class ApplicationPhotoView(APIView):
-    permission_classes = [IsAdministrator]
+    permission_classes = [CanReviewApplications]
 
     def get(self, request, pk):
-        user = get_object_or_404(User, pk=pk, is_staff=False, is_superuser=False)
-        if not user.photo:
+        user = get_object_or_404(reviewable_applications(request.user), pk=pk)
+        if not user.photo or not user.photo.storage.exists(user.photo.name):
             raise Http404
-        return FileResponse(user.photo.open('rb'))
+        response = FileResponse(user.photo.open('rb'))
+        response['Cache-Control'] = 'private, no-store'
+        return response
 
 class UnitDeputiesView(APIView):
     permission_classes = [IsAdministrator]
@@ -62,20 +130,33 @@ class UnitDeputiesView(APIView):
                 'id': deputy.id,
                 'study_number': deputy.study_number,
                 'email': deputy.email,
+                'full_name': deputy.get_full_name(),
+                'role': deputy.role,
+                'training_category': deputy.training_category,
                 'status': deputy.status,
             })
         return Response([{'military_unit': unit, 'deputies': grouped[unit]} for unit in MILITARY_UNITS])
 
 class UnitUsersAdminView(APIView):
-    permission_classes = [IsAdministrator]
+    permission_classes = [CanReviewApplications]
     def get(self, request):
         unit = request.query_params.get('military_unit', '')
         if unit not in MILITARY_UNITS:
             raise ValidationError({'military_unit': 'Аскер бөлүктү тандаңыз.'})
+        if not request.user.is_superuser and (request.user.role != 'deputy' or unit != request.user.military_unit):
+            raise Http404
         users = User.objects.filter(military_unit=unit, is_staff=False, is_superuser=False).order_by('study_number')
+        if not request.user.is_superuser:
+            users = users.exclude(role='deputy')
+        users = list(users)
+        learning = learning_results(users, request.user)
         return Response([{
             'id': user.id,
             'email': user.email,
+            'full_name': user.get_full_name(),
+            'military_unit': user.military_unit,
+            'has_photo': bool(user.photo),
+            'modules_passed': learning[user.pk]['passed'],
             'study_number': user.study_number,
             'role': user.role,
             'training_category': user.training_category,

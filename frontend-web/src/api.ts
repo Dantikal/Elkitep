@@ -5,10 +5,10 @@ export const IOS_URL: string = import.meta.env.VITE_IOS_URL || '';
 export type Role = 'user' | 'doctor' | 'deputy' | 'course_head';
 export type Category = 'officers' | 'warrant-sergeants';
 export type Status = 'pending' | 'approved' | 'rejected';
-export type Profile = { id: number; role: Role; email: string; study_number: string; military_unit: string; is_superuser: boolean; training_category: Category };
+export type Profile = { id: number; full_name?: string; role: Role; email: string; study_number: string; military_unit: string; is_superuser: boolean; training_category: Category };
 
 /** В веб-кабинет входят администратор и курстун башчысы. */
-export const canUseWeb = (p: Profile) => p.is_superuser || p.role === 'course_head';
+export const canUseWeb = (p: Profile) => p.is_superuser || p.role === 'course_head' || p.role === 'deputy';
 
 const TOKEN_KEY = 'kutbilim_admin_token';
 export const tokenStore = {
@@ -53,7 +53,7 @@ export async function fetchBlobUrl(path: string, token: string): Promise<string>
 
 export const roleLabel = (role: Role, category?: Category) =>
   role === 'doctor' ? 'Дарыгер'
-  : role === 'deputy' ? 'Күжүрмөн даярдоо боюнча орун басары'
+  : role === 'deputy' ? 'Аскер бөлүгүнүн күжүрмөн даярдоо боюнча орун басары'
   : role === 'course_head' ? 'Курстун башчысы'
   : category ? (category === 'officers' ? 'Офицер' : 'Прапорщик / сержант') : 'Колдонуучу';
 export const categoryLabel = (c: Category) => c === 'officers' ? 'Офицерлер' : 'Прапорщиктер жана сержанттар';

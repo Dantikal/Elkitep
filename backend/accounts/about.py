@@ -8,7 +8,8 @@ from .models import AboutApp, AboutTeamPhoto
 
 
 class AboutAnonThrottle(AnonRateThrottle):
-    # Бөлүм сайттын ачык барагында да көрсөтүлөт, ошондуктан лимит жалпы лимиттен жогору.
+    # Separate cache scope: public page views must not consume auth quotas.
+    scope = 'public_about'
     rate = "600/hour"
 
 

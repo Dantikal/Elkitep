@@ -1,7 +1,9 @@
 from django.urls import path
+from .views import UserAccountView
 from .views import ApplicationsView, DecisionView, ApplicationPhotoView, UnitDeputiesView, UnitUsersAdminView, QuizResultUnitsView, QuizResultUsersView, QuizUserHistoryView, CancelledReferralsView, CancelledReferralDetailView
 
 urlpatterns = [
+    path('users/<int:pk>/', UserAccountView.as_view()),
     path('applications/', ApplicationsView.as_view()),
     path('applications/<int:pk>/decision/', DecisionView.as_view()),
     path('applications/<int:pk>/photo/', ApplicationPhotoView.as_view()),

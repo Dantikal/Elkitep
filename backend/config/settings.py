@@ -29,7 +29,7 @@ if not DEBUG:
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
-REST_FRAMEWORK = {"DEFAULT_AUTHENTICATION_CLASSES": ["rest_framework.authentication.TokenAuthentication"], "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"], "DEFAULT_THROTTLE_CLASSES": ["rest_framework.throttling.AnonRateThrottle"], "DEFAULT_THROTTLE_RATES": {"anon": "30/hour"}}
+REST_FRAMEWORK = {"DEFAULT_AUTHENTICATION_CLASSES": ["rest_framework.authentication.TokenAuthentication"], "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"], "DEFAULT_THROTTLE_CLASSES": ["accounts.throttling.PublicAnonThrottle"], "DEFAULT_THROTTLE_RATES": {"anon": "600/minute"}, "EXCEPTION_HANDLER": "accounts.exceptions.api_exception_handler"}
 if not DEBUG:
     # За Nginx: реальный IP клиента берётся из X-Forwarded-For (для лимитов запросов).
     REST_FRAMEWORK["NUM_PROXIES"] = 1

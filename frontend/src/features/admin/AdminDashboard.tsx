@@ -1,23 +1,43 @@
 import { appName } from '../../shared/branding';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, FlatList, Image, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { api, API_URL, Profile } from '../../shared/api';
+import { ActivityIndicator, Alert, BackHandler, FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { api, Profile } from '../../shared/api';
 import { CancelledReferrals } from './CancelledReferrals';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { UserAccountEditor, EditableAccount } from './UserAccountEditor';
+import { UserDetails } from './UserDetails';
+import { UserAvatar } from '../../shared/components/UserAvatar';
+import { ModuleDot } from '../../shared/components/LearningReport';
+import { colors } from '../../shared/theme';
+import { DirectoryControls, DirectoryRole, DirectorySort } from './DirectoryControls';
+import { EmptyState, FilterTabs, NavigationCard, SearchField, StatusBadge } from '../../shared/components/Interface';
 
-type Application = { role: Profile['role']; id: number; email: string; study_number: string; military_unit: string; training_category: Profile['training_category']; status: 'pending' | 'approved' | 'rejected'; date_joined: string; has_photo: boolean };
+type Application = { modules_passed?: boolean; role: Profile['role']; id: number; email: string; full_name?: string; study_number: string; military_unit: string; training_category: Profile['training_category']; status: 'pending' | 'approved' | 'rejected'; date_joined: string; has_photo: boolean; registration_course_title: string | null };
 type Page = { count: number; next: string | null; results: Application[] };
 type Deputy = { id: number; study_number: string; email: string; status: 'pending' | 'approved' | 'rejected' };
 type DeputyGroup = { military_unit: string; deputies: Deputy[] };
-type UnitUser = { id: number; email: string; study_number: string; role: Profile['role']; training_category: Profile['training_category']; status: 'pending' | 'approved' | 'rejected' };
-type QuizReportUser = { id: number; email: string; study_number: string; submitted: boolean };
-type QuizHistory = { user: { id: number; email: string; study_number: string; military_unit: string; training_category: string }; attempts: { id: number; title: string; topic: string; date: string; status: string; grade: number; correct_answers: number; total: number }[] };
+type UnitUser = { has_photo?: boolean; modules_passed?: boolean; military_unit?: string; id: number; email: string; full_name?: string; study_number: string; role: Profile['role']; training_category: Profile['training_category']; status: 'pending' | 'approved' | 'rejected' };
+type QuizReportUser = { id: number; email: string; full_name?: string; study_number: string; submitted: boolean };
+type QuizHistory = { user: { id: number; email: string; full_name?: string; study_number: string; military_unit: string; training_category: string }; attempts: { id: number; title: string; topic: string; date: string; status: string; grade: number; correct_answers: number; total: number }[] };
 const filters = [{ value: 'pending', label: 'Күтүүдө' }, { value: 'approved', label: 'Ырасталган' }, { value: 'rejected', label: 'Четке кагылган' }, { value: 'all', label: 'Баары' }] as const;
 
 export function AdminDashboard({ token, user, onLogout, onBack }: { token: string; user: Profile; onLogout: () => Promise<void>; onBack: () => void }) {
-  const [section, setSection] = useState(false);
+  const applicationsOnly = !user.is_superuser;
+  const [selectedPerson, setSelectedPerson] = useState<UnitUser | null>(null);
+  const [teamOpen, setTeamOpen] = useState(false);
+  const [editingAccount, setEditingAccount] = useState<EditableAccount | null>(null);
+  const [userQuery, setUserQuery] = useState('');
+  const [userRoleFilter, setUserRoleFilter] = useState<DirectoryRole>('all');
+  const [userSort, setUserSort] = useState<DirectorySort>('role');
+  const [sortDescending, setSortDescending] = useState(false);
+  const [userFilter, setUserFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
+  const [overview, setOverview] = useState<{ pending: number | null; total: number | null }>({ pending: null, total: null });
+  const [overviewError, setOverviewError] = useState('');
+  const [overviewRevision, setOverviewRevision] = useState(0);
+  const [section, setSection] = useState(applicationsOnly);
   const [cancelledOpen, setCancelledOpen] = useState(false);
   const [cancelledUnread, setCancelledUnread] = useState(0);
-  useEffect(() => { if (cancelledOpen) return; api<{ unread: number }>('admin/cancelled-referrals', {}, token).then(d => setCancelledUnread(d.unread)).catch(() => undefined); }, [cancelledOpen, token]);
+  useEffect(() => { if (applicationsOnly || cancelledOpen) return; api<{ unread: number }>('admin/cancelled-referrals', {}, token).then(d => setCancelledUnread(d.unread)).catch(() => undefined); }, [applicationsOnly, cancelledOpen, token]);
   const [usersSectionOpen, setUsersSectionOpen] = useState(false);
   const [quizResultsOpen, setQuizResultsOpen] = useState(false);
   const [quizUnits, setQuizUnits] = useState<string[]>([]);
@@ -36,6 +56,9 @@ export function AdminDashboard({ token, user, onLogout, onBack }: { token: strin
   const [loading, setLoading] = useState(false); const [error, setError] = useState('');
   const [saving, setSaving] = useState<number | null>(null); const [loggingOut, setLoggingOut] = useState(false);
   const requestId = useRef(0); const decisionInProgress = useRef(false);
+  const applicationList = useRef<FlatList<Application>>(null);
+  const usersScroll = useRef<ScrollView>(null);
+  useEffect(() => { usersScroll.current?.scrollTo({ y: 0, animated: false }); }, [selectedUnit, teamOpen, userQuery, userFilter, userRoleFilter, userSort, sortDescending]);
   const load = useCallback(async (nextPage = 1) => {
     const id = ++requestId.current;
     setLoading(true); setError('');
@@ -44,6 +67,7 @@ export function AdminDashboard({ token, user, onLogout, onBack }: { token: strin
       const result = await api<Page>(`admin/applications?status=${filter}&page=${nextPage}`, {}, token);
       if (id !== requestId.current) return;
       setItems(previous => nextPage === 1 ? result.results : [...previous, ...result.results]);
+      if (nextPage === 1) requestAnimationFrame(() => applicationList.current?.scrollToOffset({ offset: 0, animated: false }));
       setCount(result.count); setPage(nextPage); setHasNext(Boolean(result.next));
     } catch (e) { if (id === requestId.current) setError(e instanceof Error ? e.message : 'Ката кетти.'); }
     finally { if (id === requestId.current) setLoading(false); }
@@ -75,6 +99,46 @@ export function AdminDashboard({ token, user, onLogout, onBack }: { token: strin
     api<QuizHistory>(`admin/quiz-results/user/${quizReportUserId}/history`, {}, token).then(setQuizHistory).catch(e => setError(e instanceof Error ? e.message : 'Тест тарыхы жүктөлгөн жок.'));
   }, [quizResultsOpen, quizReportUserId, token]);
 
+  useEffect(() => {
+    if (applicationsOnly || section || usersSectionOpen || quizResultsOpen || cancelledOpen) return;
+    let active = true;
+    setOverviewError('');
+    Promise.all([api<Page>('admin/applications?status=pending', {}, token), api<Page>('admin/applications?status=all', {}, token)])
+      .then(([pending, all]) => { if (active) setOverview({ pending: pending.count, total: all.count }); })
+      .catch(() => { if (active) setOverviewError('Маалымат жүктөлгөн жок. Кайра жүктөө'); });
+    return () => { active = false; };
+  }, [applicationsOnly, section, usersSectionOpen, quizResultsOpen, cancelledOpen, token, overviewRevision]);
+
+  const goBack = useCallback(() => {
+    if (saving !== null) return;
+    setError('');
+    if (cancelledOpen) setCancelledOpen(false);
+    else if (section && !applicationsOnly) setSection(false);
+    else if (usersSectionOpen && teamOpen) { setTeamOpen(false); setUserQuery(''); setUserFilter('all'); }
+    else if (usersSectionOpen && selectedUnit) { setSelectedUnit(null); setUserQuery(''); setUserFilter('all'); }
+    else if (usersSectionOpen) { setUsersSectionOpen(false); setUserQuery(''); }
+    else if (quizResultsOpen && quizReportUserId !== null) { setQuizReportUserId(null); setQuizHistory(null); }
+    else if (quizResultsOpen && quizCategory !== null) setQuizCategory(null);
+    else if (quizResultsOpen && quizUnit !== null) setQuizUnit(null);
+    else if (quizResultsOpen) setQuizResultsOpen(false);
+    else onBack();
+  }, [saving, cancelledOpen, section, applicationsOnly, usersSectionOpen, selectedUnit, teamOpen, quizResultsOpen, quizReportUserId, quizCategory, quizUnit, onBack]);
+  useEffect(() => {
+    const listener = BackHandler.addEventListener('hardwareBackPress', () => { goBack(); return true; });
+    return () => listener.remove();
+  }, [goBack]);
+  const query = userQuery.trim().toLowerCase();
+  const unitLeaders = unitUsers.filter(item => item.role === 'deputy');
+  const displayedUsers = !teamOpen && unitLeaders.length ? unitLeaders : unitUsers.filter(item => item.role !== 'deputy');
+  const showRoleFilter = teamOpen || !unitLeaders.length;
+  const roleRank = (item: UnitUser) => item.role === 'deputy' ? 0 : item.role === 'course_head' ? 1 : item.role === 'doctor' ? 2 : item.training_category === 'officers' ? 3 : 4;
+  const compareText = (a: string, b: string) => a.localeCompare(b, 'ru', { numeric: true, sensitivity: 'base' });
+  const visibleUsers = displayedUsers.filter(item => (!query || `${item.full_name ?? ''} ${item.study_number} ${item.email} ${roleTitle(item)}`.toLowerCase().includes(query)) && (userFilter === 'all' || item.status === userFilter) && (!showRoleFilter || userRoleFilter === 'all' || (userRoleFilter === 'officers' || userRoleFilter === 'warrant-sergeants' ? item.role === 'user' && item.training_category === userRoleFilter : item.role === userRoleFilter))).sort((a, b) => {
+    const result = userSort === 'role' ? roleRank(a) - roleRank(b) || compareText(a.full_name || a.study_number || a.email, b.full_name || b.study_number || b.email) : userSort === 'number' ? compareText(a.study_number, b.study_number) : compareText(a.full_name || a.study_number || a.email, b.full_name || b.study_number || b.email);
+    return (result || a.id - b.id) * (sortDescending ? -1 : 1);
+  });
+  const visibleGroups = deputyGroups.filter(group => !query || `${group.military_unit} ${group.deputies.map(d => `${d.study_number} ${d.email}`).join(' ')}`.toLowerCase().includes(query));
+
   async function decide(item: Application, decision: 'approved' | 'rejected') {
     if (decisionInProgress.current) return;
     decisionInProgress.current = true; setSaving(item.id); setError('');
@@ -93,40 +157,91 @@ export function AdminDashboard({ token, user, onLogout, onBack }: { token: strin
   async function logout() { setLoggingOut(true); try { await onLogout(); } catch { setError('Чыгуу мүмкүн болгон жок. Кайра аракет кылыңыз.'); } finally { setLoggingOut(false); } }
   function roleTitle(item: UnitUser) {
     if (item.role === 'doctor') return 'Дарыгер';
-    if (item.role === 'deputy') return 'Күжүрмөн даярдоо боюнча орун басары';
+    if (item.role === 'deputy') return 'Аскер бөлүгүнүн күжүрмөн даярдоо боюнча орун басары';
     if (item.role === 'course_head') return 'Курстун башчысы';
     return item.training_category === 'officers' ? 'Офицер' : 'Прапорщик / сержант';
   }
   return <View style={s.root}>
-    <View style={s.header}><View style={{ flex: 1 }}><Text style={s.brand}>{appName}</Text><Text style={s.subtitle}>Администратор</Text></View><Pressable accessibilityRole="button" disabled={loggingOut || saving !== null} onPress={logout} style={s.logout}>{loggingOut ? <ActivityIndicator color="#193f31" /> : <Text style={s.link}>Чыгуу</Text>}</Pressable></View>
-    <Pressable accessibilityRole="button" disabled={saving !== null} onPress={onBack}><Text style={s.back}>← Даярдоо бөлүмдөрү</Text></Pressable>
+    {selectedPerson && <UserDetails key={selectedPerson.id} person={selectedPerson} unit={selectedUnit ?? undefined} token={token} roleTitle={roleTitle(selectedPerson)} teamCount={unitUsers.filter(item => item.role !== 'deputy').length} onClose={() => setSelectedPerson(null)} onTeam={() => { setSelectedPerson(null); setTeamOpen(true); setUserQuery(''); setUserFilter('all'); }} onEdit={() => { setEditingAccount(selectedPerson); setSelectedPerson(null); }} />}
+    {editingAccount && <UserAccountEditor key={editingAccount.id} account={editingAccount} token={token} onClose={() => setEditingAccount(null)} onSaved={() => { setEditingAccount(null); setUnitUsersRevision(value => value + 1); if (section) void load(); Alert.alert('Маалымат сакталды', 'Почта же сырсөз өзгөртүлгөн болсо, колдонуучу кайра кириши керек.'); }} />}
+
+    <View style={s.header}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Артка" disabled={saving !== null} onPress={goBack} style={s.iconButton}><MaterialCommunityIcons name="arrow-left" size={23} color={colors.ink} /></Pressable>
+      <View style={{ flex: 1 }}><Text style={s.brand}>{appName}</Text><Text style={s.subtitle}>{applicationsOnly ? (user.role === 'deputy' ? `Аскер бөлүк ${user.military_unit}` : 'Курстун башчысы') : 'Администратор'}</Text></View>
+      <Pressable accessibilityRole="button" accessibilityLabel="Аккаунттан чыгуу" disabled={loggingOut || saving !== null} onPress={() => Alert.alert('Аккаунттан чыгуу?', 'Кайра кирүү үчүн почтаңыз жана сырсөзүңүз керек.', [{ text: 'Жокко чыгаруу', style: 'cancel' }, { text: 'Чыгуу', onPress: () => { void logout(); } }])} style={s.iconButton}>{loggingOut ? <ActivityIndicator color={colors.primary} /> : <MaterialCommunityIcons name="logout-variant" size={21} color={colors.muted} />}</Pressable>
+    </View>
+    {!!error && !section && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
     {cancelledOpen ? <CancelledReferrals token={token} onBack={() => setCancelledOpen(false)} /> : section ? <>
-      <Pressable accessibilityRole="button" disabled={saving !== null} onPress={() => setSection(false)}><Text style={s.back}>← Башкы бет</Text></Pressable>
       <Text style={s.title}>Өтүнмөлөр</Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.filterBar} contentContainerStyle={{ gap: 8 }}>{filters.map(f => <Pressable accessibilityRole="tab" accessibilityState={{ selected: filter === f.value }} disabled={saving !== null} key={f.value} onPress={() => setFilter(f.value)} style={[s.filter, filter === f.value && s.selected]}><Text style={filter === f.value ? s.white : s.link}>{f.label}</Text></Pressable>)}</ScrollView>
+      {applicationsOnly && <Text style={s.detail}>{user.role === 'deputy' ? `Сиздин ${user.military_unit} аскер бөлүгүңүздүн өтүнмөлөрү.` : 'Өз курстарыңызга катталган колдонуучулардын өтүнмөлөрү.'}</Text>}
+      <FilterTabs options={filters} value={filter} onChange={setFilter} disabled={saving !== null} />
       {error ? <View style={s.errorBox}><Text accessibilityRole="alert" style={s.error}>{error}</Text><Pressable disabled={loading || saving !== null} onPress={() => load()}><Text style={s.link}>Кайра аракет кылуу</Text></Pressable></View> : null}
       <Text style={s.total}>Өтүнмөлөрдүн саны: {count}</Text>
-      <FlatList data={items} keyExtractor={item => String(item.id)} contentContainerStyle={s.list} refreshControl={<RefreshControl refreshing={loading && page === 1} onRefresh={() => { if (saving === null) void load(); }} tintColor="#193f31" />} ListEmptyComponent={!loading && !error ? <Text style={s.empty}>Бул бөлүмдө өтүнмөлөр жок.</Text> : null} ListFooterComponent={loading ? <ActivityIndicator color="#193f31" style={{ padding: 16 }} /> : hasNext ? <Pressable disabled={saving !== null} onPress={() => load(page + 1)} style={s.more}><Text style={s.link}>Дагы көрсөтүү</Text></Pressable> : null} renderItem={({ item }) => <View style={s.card}>
-        <View style={s.person}>{item.has_photo ? <Image source={{ uri: `${API_URL}/admin/applications/${item.id}/photo/`, headers: { Authorization: `Token ${token}` } }} style={s.photo} /> : <View style={[s.photo, s.initial]}><Text style={s.link}>{item.email.charAt(0).toUpperCase()}</Text></View>}<View style={{ flex: 1 }}><Text style={s.email}>{item.email}</Text><Text style={s.date}>{new Date(item.date_joined).toLocaleDateString('ru-RU')}</Text></View></View>
-        <Text style={s.detail}>Роль: {item.role === 'doctor' ? 'Дарыгер' : item.role === 'deputy' ? 'Күжүрмөн даярдоо боюнча орун басары' : item.role === 'course_head' ? 'Курстун башчысы' : 'Колдонуучу'}</Text><Text style={s.detail}>Категория: {item.training_category === 'officers' ? 'Офицерлер' : 'Прапорщиктер жана сержанттар'}</Text><Text style={s.detail}>Окуу номери: {item.study_number}</Text><Text style={s.detail}>Аскер бөлүк: {item.military_unit}</Text><Text style={[s.status, item.status === 'rejected' && s.error]}>{filters.find(f => f.value === item.status)?.label}</Text>
+      <FlatList ref={applicationList} style={{ flex: 1 }} data={items} keyExtractor={item => String(item.id)} contentContainerStyle={s.list} refreshControl={<RefreshControl refreshing={loading && page === 1} onRefresh={() => { if (saving === null) void load(); }} tintColor="#193f31" />} ListEmptyComponent={!loading && !error ? <Text style={s.empty}>Бул бөлүмдө өтүнмөлөр жок.</Text> : null} ListFooterComponent={loading ? <ActivityIndicator color="#193f31" style={{ padding: 16 }} /> : hasNext ? <Pressable disabled={saving !== null} onPress={() => load(page + 1)} style={s.more}><Text style={s.link}>Дагы көрсөтүү</Text></Pressable> : null} renderItem={({ item }) => <View style={s.card}>
+        <Pressable onPress={() => setSelectedPerson(item)} style={s.person}><UserAvatar user={item} token={token} size={48} photoPath={`admin/applications/${item.id}/photo/`} /><View style={{ flex: 1 }}><Text style={s.email}>{item.full_name || item.email}</Text>{!!item.full_name && <Text style={s.caption} numberOfLines={1}>{item.email}</Text>}<Text style={s.date}>{new Date(item.date_joined).toLocaleDateString('ru-RU')}</Text></View><ModuleDot passed={item.modules_passed} /></Pressable>
+        <Text style={s.detail}>Курс: {item.registration_course_title ?? 'Администраторго катталган'}</Text>
+        <Text style={s.detail}>Роль: {item.role === 'doctor' ? 'Дарыгер' : item.role === 'deputy' ? 'Аскер бөлүгүнүн күжүрмөн даярдоо боюнча орун басары' : item.role === 'course_head' ? 'Курстун башчысы' : 'Колдонуучу'}</Text><Text style={s.detail}>Категория: {item.training_category === 'officers' ? 'Офицерлер' : 'Прапорщиктер жана сержанттар'}</Text><Text style={s.detail}>Окуу номери: {item.study_number}</Text><Text style={s.detail}>Аскер бөлүк: {item.military_unit}</Text><StatusBadge status={item.status} /><Pressable accessibilityRole="button" accessibilityLabel={`${item.study_number}: аккаунтту өзгөртүү`} onPress={() => setEditingAccount(item)} style={s.editButton}><MaterialCommunityIcons name="pencil-outline" size={17} color={colors.primary} /><Text style={s.link}>Маалыматты өзгөртүү</Text></Pressable>
         {saving === item.id ? <ActivityIndicator color="#193f31" style={{ padding: 12 }} /> : <View style={s.actions}>{item.status !== 'approved' && <Pressable accessibilityRole="button" disabled={saving !== null || loading} onPress={() => confirmDecision(item, 'approved')} style={[s.action, s.approve, (saving !== null || loading) && s.disabled]}><Text style={s.white}>Ырастоо</Text></Pressable>}{item.status !== 'rejected' && <Pressable accessibilityRole="button" disabled={saving !== null || loading} onPress={() => confirmDecision(item, 'rejected')} style={[s.action, s.reject, (saving !== null || loading) && s.disabled]}><Text style={s.rejectText}>Четке кагуу</Text></Pressable>}</View>}
       </View>} />
     </> : quizResultsOpen ? <View style={s.unitUsersPage}>
-      <Pressable accessibilityRole="button" onPress={() => { if (quizReportUserId !== null) { setQuizReportUserId(null); setQuizHistory(null); } else if (quizCategory) setQuizCategory(null); else if (quizUnit !== null) setQuizUnit(null); else setQuizResultsOpen(false); }}><Text style={s.back}>← {quizReportUserId !== null ? 'Колдонуучуларга кайтуу' : quizCategory ? 'Аскер бөлүктөрүнө кайтуу' : quizUnit !== null ? 'Аскер бөлүктөрүнө кайтуу' : 'Башкаруу панели'}</Text></Pressable>
       <Text style={s.title}>{quizReportUserId !== null ? quizHistory?.user.study_number ?? 'Колдонуучунун тест тарыхы' : quizCategory ? (quizCategory === 'officers' ? 'Офицерлер' : 'Прапорщиктер жана сержанттар') : quizUnit ?? 'Тесттердин жыйынтыктары'}</Text>
-      {quizReportUserId !== null ? <ScrollView contentContainerStyle={s.unitList}>{quizHistory?.attempts.length ? quizHistory.attempts.map(item => <View key={item.id} style={s.card}><Text style={s.email}>{item.title}</Text><Text style={s.detail}>{item.topic} · {new Date(item.date).toLocaleDateString('ru-RU')}</Text><Text style={s.detail}>Баасы: {item.grade} · Туура жооп: {item.correct_answers}/{item.total}</Text><Text style={s.detail}>Абалы: {item.status === 'failed' ? 'Аяктаган жок' : item.status === 'timed_out' ? 'Убакыт бүттү' : 'Тапшырылды'}</Text></View>) : <Text style={s.empty}>Бул колдонуучу тест тапшыра элек.</Text>}</ScrollView> : quizUnit === null ? <ScrollView contentContainerStyle={s.unitList}>{quizUnits.map(unit => <Pressable key={unit} onPress={() => setQuizUnit(unit)} style={s.section}><Text style={s.sectionTitle}>{unit}</Text><Text style={s.arrow}>→</Text></Pressable>)}</ScrollView> : quizCategory === null ? <View style={{ gap: 12 }}><Pressable onPress={() => setQuizCategory('officers')} style={s.section}><Text style={s.sectionTitle}>Офицерлер</Text><Text style={s.arrow}>→</Text></Pressable><Pressable onPress={() => setQuizCategory('warrant-sergeants')} style={s.section}><Text style={s.sectionTitle}>Прапорщиктер жана сержанттар</Text><Text style={s.arrow}>→</Text></Pressable></View> : <ScrollView contentContainerStyle={s.quizUserGrid}>{quizReportUsers.map(item => <Pressable key={item.id} onPress={() => { setQuizHistory(null); setQuizReportUserId(item.id); }} style={[s.card, s.quizUserCard]}><Text style={s.email}>{item.study_number}</Text><Text style={s.detail}>{item.email}</Text><Text style={{ color: item.submitted ? '#22834b' : '#b23c32', fontWeight: '700' }}>{item.submitted ? 'Тапшырылды' : 'Тапшырылган эмес'}</Text></Pressable>)}</ScrollView>}
+      {quizReportUserId !== null ? <ScrollView contentContainerStyle={s.unitList}>{quizHistory?.attempts.length ? quizHistory.attempts.map(item => <View key={item.id} style={s.card}><Text style={s.email}>{item.title}</Text><Text style={s.detail}>{item.topic} · {new Date(item.date).toLocaleDateString('ru-RU')}</Text><Text style={s.detail}>Баасы: {item.grade} · Туура жооп: {item.correct_answers}/{item.total}</Text><Text style={s.detail}>Абалы: {item.status === 'failed' ? 'Аяктаган жок' : item.status === 'timed_out' ? 'Убакыт бүттү' : 'Тапшырылды'}</Text></View>) : <Text style={s.empty}>Бул колдонуучу тест тапшыра элек.</Text>}</ScrollView> : quizUnit === null ? <ScrollView contentContainerStyle={s.unitList}>{quizUnits.map(unit => <Pressable key={unit} onPress={() => setQuizUnit(unit)} style={s.section}><Text style={s.sectionTitle}>{unit}</Text><Text style={s.arrow}>→</Text></Pressable>)}</ScrollView> : quizCategory === null ? <View style={{ gap: 12 }}><Pressable onPress={() => setQuizCategory('officers')} style={s.section}><Text style={s.sectionTitle}>Офицерлер</Text><Text style={s.arrow}>→</Text></Pressable><Pressable onPress={() => setQuizCategory('warrant-sergeants')} style={s.section}><Text style={s.sectionTitle}>Прапорщиктер жана сержанттар</Text><Text style={s.arrow}>→</Text></Pressable></View> : <><Text style={s.total}>{quizReportUsers.length} колдонуучу · жыйынтыкты көрүү үчүн басыңыз</Text><ScrollView contentContainerStyle={s.unitList} showsVerticalScrollIndicator={false}>{quizReportUsers.map(item => {
+        const title = item.full_name || (item.study_number.includes('@') ? item.email : item.study_number) || item.email;
+        return <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={`${title}: тесттин жыйынтыктары`} onPress={() => { setQuizHistory(null); setQuizReportUserId(item.id); }} style={({ pressed }) => [s.resultRow, pressed && { backgroundColor: colors.primarySoft }]}>
+          <UserAvatar user={item} token={token} size={42} photoPath={`admin/applications/${item.id}/photo/`} />
+          <View style={{ flex: 1, gap: 5 }}><Text numberOfLines={1} style={s.userName}>{title}</Text>{title.toLowerCase() !== item.email.toLowerCase() && <Text numberOfLines={1} style={s.caption}>{item.email}</Text>}
+            <View style={[s.resultStatus, { backgroundColor: item.submitted ? colors.successSoft : colors.background }]}><MaterialCommunityIcons name={item.submitted ? 'check-circle-outline' : 'clock-outline'} size={14} color={item.submitted ? colors.success : colors.muted} /><Text style={{ fontSize: 11, fontWeight: '600', color: item.submitted ? colors.success : colors.muted }}>{item.submitted ? 'Тапшырылды' : 'Тапшыра элек'}</Text></View>
+          </View><MaterialCommunityIcons name="chevron-right" size={22} color={colors.muted} />
+        </Pressable>;
+      })}{!quizReportUsers.length && <EmptyState title="Колдонуучулар жок" description="Бул категорияда катталган колдонуучулар табылган жок." icon="account-group-outline" />}</ScrollView></>}
     </View> : usersSectionOpen ? <View style={s.unitUsersPage}>
-      <Pressable accessibilityRole="button" onPress={() => { if (selectedUnit) setSelectedUnit(null); else setUsersSectionOpen(false); }}><Text style={s.back}>← {selectedUnit ? 'Аскер бөлүктөрүнө кайтуу' : 'Башкаруу панели'}</Text></Pressable>
-      <Text style={s.title}>{selectedUnit ?? 'Колдонуучулар'}</Text>
-      {unitUsersLoading ? <ActivityIndicator color="#193f31" /> : unitUsersError ? <View style={s.errorBox}><Text accessibilityRole="alert" style={s.error}>{unitUsersError}</Text><Pressable accessibilityRole="button" onPress={() => setUnitUsersRevision(value => value + 1)}><Text style={s.link}>Кайра жүктөө</Text></Pressable></View> : selectedUnit ? <ScrollView contentContainerStyle={s.unitList}>
-        {unitUsers.length === 0 ? <Text style={s.empty}>Бул аскер бөлүктө катталган колдонуучулар жок.</Text> : unitUsers.map(item => <View key={item.id} style={s.card}><Text style={s.email}>{item.study_number}</Text><Text style={s.detail}>{item.email}</Text><Text style={s.detail}>{roleTitle(item)}</Text><Text style={s.status}>{filters.find(f => f.value === item.status)?.label}</Text></View>)}
-      </ScrollView> : <ScrollView contentContainerStyle={s.unitList}>
-        {deputyGroups.map(group => <View key={group.military_unit} style={s.card}><Text style={s.sectionTitle}>{group.military_unit}</Text>{group.deputies.length ? group.deputies.map(deputy => <Pressable key={deputy.id} accessibilityRole="button" onPress={() => setSelectedUnit(group.military_unit)} style={s.deputyRow}><View style={{ flex: 1 }}><Text style={s.email}>Окуу номери: {deputy.study_number}</Text><Text style={s.detail}>{deputy.email} · {filters.find(f => f.value === deputy.status)?.label}</Text></View><Text style={s.arrow}>→</Text></Pressable>) : <Text style={s.detail}>Орун басарлар катталган эмес</Text>}</View>)}
+      <Text style={s.eyebrow}>{selectedUnit ? 'АСКЕР БӨЛҮК' : 'АДМИНИСТРАЦИЯ'}</Text>
+      <View style={s.pageHeading}><View style={{ flex: 1 }}><Text style={s.title}>{selectedUnit ?? 'Колдонуучулар'}</Text><Text style={s.caption}>{selectedUnit ? (teamOpen ? 'Бөлүктүн кызматкерлери' : unitLeaders.length ? 'Жетекчини тандаңыз → кызматкерлер' : 'Жетекчи катталган эмес · кызматкерлер') : 'Аскер бөлүктү тандаңыз'}</Text></View><Pressable accessibilityRole="button" accessibilityLabel="Тизмени жаңылоо" disabled={unitUsersLoading} onPress={() => setUnitUsersRevision(value => value + 1)} style={s.iconButton}>{unitUsersLoading ? <ActivityIndicator color={colors.primary} /> : <MaterialCommunityIcons name="refresh" size={22} color={colors.primary} />}</Pressable></View>
+      <View style={s.searchWrap}><SearchField value={userQuery} onChange={setUserQuery} placeholder={selectedUnit ? 'Окуу номери же Gmail' : 'Аскер бөлүктү издөө'} /></View>
+      {selectedUnit && <DirectoryControls status={userFilter} role={userRoleFilter} sort={userSort} descending={sortDescending} count={visibleUsers.length} total={displayedUsers.length} showRoles={showRoleFilter} onStatus={setUserFilter} onRole={setUserRoleFilter} onSort={setUserSort} onDescending={setSortDescending} />}
+      {unitUsersError ? <View style={s.errorBox}><Text accessibilityRole="alert" style={s.error}>{unitUsersError}</Text><Pressable accessibilityRole="button" onPress={() => setUnitUsersRevision(value => value + 1)}><Text style={s.link}>Кайра жүктөө</Text></Pressable></View> : <ScrollView ref={usersScroll} style={{ flex: 1 }} contentContainerStyle={s.unitList} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" refreshControl={<RefreshControl refreshing={unitUsersLoading} onRefresh={() => setUnitUsersRevision(value => value + 1)} tintColor={colors.primary} />}>
+        {selectedUnit ? <>
+          {visibleUsers.map(item => <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={`${item.full_name || item.study_number}, ${roleTitle(item)}: маалыматты көрүү`} onPress={() => setSelectedPerson(item)} style={({ pressed }) => [s.userCard, pressed && { backgroundColor: colors.primarySoft }]}>
+            <View style={s.userTop}><UserAvatar user={item} token={token} size={42} photoPath={`admin/applications/${item.id}/photo/`} /><View style={{ flex: 1, gap: 3 }}><Text numberOfLines={1} style={s.userName}>{item.full_name || item.study_number || item.email}</Text><Text style={s.caption} numberOfLines={1}>{item.email}</Text></View><MaterialCommunityIcons name="chevron-right" size={21} color={colors.muted} /></View>
+            <View style={[s.roleRow, { alignItems: 'center' }]}><ModuleDot passed={item.modules_passed} /><Text numberOfLines={2} style={s.userRole}>{roleTitle(item)}</Text><StatusBadge status={item.status} /></View>
+          </Pressable>)}
+          {!unitUsersLoading && !visibleUsers.length && <EmptyState icon={query ? 'magnify' : 'account-group-outline'} title={query || userFilter !== 'all' || (showRoleFilter && userRoleFilter !== 'all') ? 'Колдонуучу табылган жок' : 'Азырынча колдонуучулар жок'} description={query || userFilter !== 'all' || (showRoleFilter && userRoleFilter !== 'all') ? 'Издөө сөзүн же абал чыпкасын өзгөртүңүз.' : 'Катталган колдонуучулар ушул жерден көрүнөт.'} />}
+        </> : <>
+          {visibleGroups.map(group => <Pressable key={group.military_unit} accessibilityRole="button" onPress={() => { setTeamOpen(false); setUserRoleFilter('all'); setUnitUsers([]); setSelectedUnit(group.military_unit); setUserQuery(''); setUserFilter('all'); }} style={({ pressed }) => [s.unitCard, pressed && { backgroundColor: colors.primarySoft }]}><View style={s.unitIcon}><MaterialCommunityIcons name="shield-home-outline" size={24} color={colors.primary} /></View><View style={{ flex: 1, gap: 5 }}><Text style={s.unitName}>Аскер бөлүк {group.military_unit}</Text><Text style={s.caption}>{group.deputies.length ? `${group.deputies.length} орун басар · колдонуучуларды көрүү` : 'Колдонуучуларды көрүү'}</Text></View><MaterialCommunityIcons name="chevron-right" size={23} color={colors.muted} /></Pressable>)}
+          {!unitUsersLoading && !visibleGroups.length && <EmptyState icon="magnify" title="Аскер бөлүк табылган жок" description="Бөлүктүн номерин текшерип көрүңүз." />}
+        </>}
       </ScrollView>}
-      {!unitUsersLoading && !unitUsersError && <Pressable accessibilityRole="button" onPress={() => setUnitUsersRevision(value => value + 1)} style={s.more}><Text style={s.link}>Жаңылоо</Text></Pressable>}
-    </View> : <View style={s.home}><Text style={s.title}>Башкаруу панели</Text><Text style={s.subtitle}>{user.email}</Text><Pressable accessibilityRole="button" onPress={() => setSection(true)} style={s.section}><View style={{ flex: 1 }}><Text style={s.sectionTitle}>Өтүнмөлөр</Text><Text style={s.subtitle}>Каттоо өтүнмөлөрүн карап чыгуу</Text></View><Text style={s.arrow}>→</Text></Pressable><Pressable accessibilityRole="button" onPress={() => { setSelectedUnit(null); setUsersSectionOpen(true); }} style={s.section}><View style={{ flex: 1 }}><Text style={s.sectionTitle}>Колдонуучулар</Text><Text style={s.subtitle}>Аскер бөлүгү жана орун басар боюнча кароо</Text></View><Text style={s.arrow}>→</Text></Pressable><Pressable accessibilityRole="button" onPress={() => { setQuizUnit(null); setQuizCategory(null); setQuizReportUserId(null); setQuizResultsOpen(true); }} style={s.section}><View style={{ flex: 1 }}><Text style={s.sectionTitle}>Тесттердин жыйынтыктары</Text><Text style={s.subtitle}>Аскер бөлүгү жана категория боюнча тесттин жыйынтыгы</Text></View><Text style={s.arrow}>→</Text></Pressable><Pressable accessibilityRole="button" onPress={() => setCancelledOpen(true)} style={s.section}><View style={{ flex: 1 }}><Text style={s.sectionTitle}>Жокко чыгарылган жолдомолор{cancelledUnread > 0 ? ` (${cancelledUnread} жаңы)` : ''}</Text><Text style={s.subtitle}>Курстун башчылары жокко чыгарган жолдомолор жана себептери</Text></View><Text style={s.arrow}>→</Text></Pressable>{error ? <Text accessibilityRole="alert" style={s.error}>{error}</Text> : null}</View>}
+    </View> : <ScrollView style={{ flex: 1 }} contentContainerStyle={s.home} showsVerticalScrollIndicator={false}>
+      <View style={s.hero}><Text style={s.heroEyebrow}>АДМИНИСТРАЦИЯ</Text><Text style={s.heroTitle}>Башкаруу панели</Text><Text style={s.heroDescription}>Өтүнмөлөр, колдонуучулар жана окуу жыйынтыктары.</Text></View>
+      <View style={s.stats}><Pressable accessibilityRole="button" onPress={() => { setFilter('pending'); setSection(true); }} style={s.stat}><View style={[s.statIcon, { backgroundColor: colors.warningSoft }]}><MaterialCommunityIcons name="inbox-arrow-down-outline" size={21} color={colors.warning} /></View><Text style={s.statValue}>{overview.pending ?? '—'}</Text><Text style={s.caption}>Күтүүдө</Text></Pressable><Pressable accessibilityRole="button" onPress={() => { setUserQuery(''); setSelectedUnit(null); setUsersSectionOpen(true); }} style={s.stat}><View style={s.statIcon}><MaterialCommunityIcons name="account-group-outline" size={21} color={colors.primary} /></View><Text style={s.statValue}>{overview.total ?? '—'}</Text><Text style={s.caption}>Колдонуучулар</Text></Pressable></View>
+      {!!overviewError && <Pressable accessibilityRole="button" onPress={() => setOverviewRevision(value => value + 1)}><Text style={s.error}>{overviewError}</Text></Pressable>}
+      <Text style={s.groupTitle}>БАШКАРУУ БӨЛҮМДӨРҮ</Text>
+      <NavigationCard title="Өтүнмөлөр" description="Жаңы каттоолорду карап, чечим кабыл алуу" icon="inbox-outline" badge={overview.pending ?? 0} onPress={() => setSection(true)} />
+      <NavigationCard title="Колдонуучулар" description="Аскер бөлүктөрү, издөө жана аккаунттар" icon="account-group-outline" onPress={() => { setSelectedUnit(null); setUserQuery(''); setUsersSectionOpen(true); }} />
+      <NavigationCard title="Тест жыйынтыктары" description="Колдонуучулардын баалары жана тест тарыхы" icon="chart-box-outline" onPress={() => { setQuizUnit(null); setQuizCategory(null); setQuizReportUserId(null); setQuizResultsOpen(true); }} />
+      <NavigationCard title="Жокко чыгарылган жолдомолор" description="Курстун башчылары жөнөткөн себептер" icon="file-cancel-outline" badge={cancelledUnread} onPress={() => setCancelledOpen(true)} />
+    </ScrollView>}
+
   </View>;
 }
 const s = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#f1f4ef', paddingHorizontal: 22 }, header: { flexDirection: 'row', alignItems: 'center', paddingVertical: 22, gap: 12 }, brand: { fontSize: 17, fontWeight: '800', letterSpacing: 1, color: '#193f31' }, subtitle: { fontSize: 13, color: '#73816f', marginTop: 6 }, logout: { padding: 12, backgroundColor: '#e4ebdf', borderRadius: 10 }, link: { color: '#193f31', fontWeight: '600' }, home: { paddingTop: 28 }, unitUsersPage: { flex: 1 }, unitList: { paddingBottom: 18, gap: 8 }, quizUserGrid: { paddingBottom: 18, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: 8 }, quizUserCard: { width: '48%' }, deputyRow: { flexDirection: 'row', alignItems: 'center', gap: 12, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#d8e1d3', paddingTop: 14, marginTop: 12 }, title: { fontSize: 24, fontWeight: '700', color: '#193f31', marginBottom: 6 }, section: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: 'white', paddingHorizontal: 16, paddingVertical: 13, borderRadius: 14, marginTop: 10, borderWidth: 1, borderColor: '#dfe8da' }, sectionTitle: { color: '#193f31', fontSize: 17, fontWeight: '700' }, arrow: { fontSize: 22, color: '#b59b56' }, back: { color: '#53674a', paddingVertical: 8 }, filterBar: { flexGrow: 0, marginTop: 12, marginBottom: 14 }, filter: { paddingHorizontal: 14, paddingVertical: 11, borderRadius: 12, backgroundColor: '#e4ebdf' }, selected: { backgroundColor: '#193f31' }, white: { color: 'white', fontWeight: '600' }, total: { fontSize: 12, color: '#73816f', marginBottom: 12 }, list: { paddingBottom: 24, gap: 14 }, card: { backgroundColor: 'white', padding: 14, borderRadius: 14, borderWidth: 1, borderColor: '#e1e8dd' }, person: { flexDirection: 'row', gap: 12, alignItems: 'center', marginBottom: 14 }, photo: { width: 54, height: 54, borderRadius: 27 }, initial: { backgroundColor: '#e4ebdf', alignItems: 'center', justifyContent: 'center' }, email: { color: '#20392d', fontWeight: '700', fontSize: 14 }, date: { fontSize: 11, color: '#819078', marginTop: 4 }, detail: { color: '#4a6046', fontSize: 13, marginBottom: 8 }, status: { color: '#637748', fontWeight: '600', fontSize: 12, marginVertical: 6 }, actions: { flexDirection: 'row', gap: 10, marginTop: 12 }, action: { flex: 1, alignItems: 'center', paddingVertical: 13, borderRadius: 10 }, approve: { backgroundColor: '#193f31' }, reject: { backgroundColor: '#f9ece8' }, rejectText: { color: '#a04435', fontWeight: '600' }, error: { color: '#a04435', lineHeight: 20 }, errorBox: { gap: 12, marginBottom: 12 }, empty: { textAlign: 'center', color: '#73816f', paddingVertical: 36 }, more: { padding: 18, alignItems: 'center' }, disabled: { opacity: 0.5 },
+  root: { flex: 1, backgroundColor: colors.background, paddingHorizontal: 20 },
+  header: { flexDirection: 'row', alignItems: 'center', paddingVertical: 14, gap: 12 },
+  iconButton: { width: 44, height: 44, borderRadius: 14, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
+  brand: { fontSize: 14, fontWeight: '800', letterSpacing: 0.8, color: colors.ink }, subtitle: { fontSize: 12, color: colors.muted, marginTop: 4 },
+  link: { color: colors.primary, fontWeight: '600', fontSize: 12 }, home: { paddingTop: 8, paddingBottom: 28, gap: 12 },
+  hero: { backgroundColor: colors.primaryDark, borderRadius: 24, padding: 22, gap: 10 }, heroEyebrow: { color: '#A6CDBF', fontSize: 10, letterSpacing: 1.8, fontWeight: '700' }, heroTitle: { color: '#FFF', fontSize: 25, fontWeight: '700', lineHeight: 32 }, heroDescription: { color: '#CEE3DA', fontSize: 13, lineHeight: 20 },
+  stats: { flexDirection: 'row', gap: 12, marginVertical: 4 }, stat: { flex: 1, padding: 16, borderRadius: 20, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, gap: 8 }, statIcon: { width: 36, height: 36, borderRadius: 12, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center' }, statValue: { fontSize: 27, fontWeight: '700', color: colors.ink },
+  groupTitle: { fontSize: 10, fontWeight: '700', color: colors.muted, letterSpacing: 1.5, marginTop: 10, marginBottom: 2 },
+  unitUsersPage: { flex: 1 }, unitList: { paddingBottom: 28, paddingTop: 4, gap: 12 },
+  eyebrow: { color: colors.muted, fontSize: 10, fontWeight: '700', letterSpacing: 1.7, marginTop: 8, marginBottom: 6 }, pageHeading: { flexDirection: 'row', gap: 12, alignItems: 'center', marginBottom: 16 }, caption: { color: colors.muted, fontSize: 12, lineHeight: 18 }, searchWrap: { marginBottom: 12 },
+  userCard: { padding: 14, backgroundColor: colors.surface, borderRadius: 16, borderWidth: 1, borderColor: colors.border, gap: 10 }, userTop: { flexDirection: 'row', alignItems: 'center', gap: 12 }, userAvatar: { width: 38, height: 38, borderRadius: 12, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center' }, userInitial: { color: colors.primary, fontSize: 14, fontWeight: '700' }, userName: { color: colors.ink, fontSize: 16, fontWeight: '700', lineHeight: 22 }, roleRow: { flexDirection: 'row', gap: 7, alignItems: 'flex-start' }, userRole: { color: colors.muted, fontSize: 12, lineHeight: 18, flex: 1 },
+  unitCard: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: 19, padding: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }, unitIcon: { width: 44, height: 44, borderRadius: 14, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center' }, unitName: { color: colors.ink, fontWeight: '700', fontSize: 15 },
+  resultRow: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 15, borderRadius: 16, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border }, resultStatus: { flexDirection: 'row', alignItems: 'center', gap: 5, alignSelf: 'flex-start', paddingHorizontal: 8, paddingVertical: 5, borderRadius: 8 },
+  title: { fontSize: 27, fontWeight: '700', color: colors.ink, marginBottom: 6, lineHeight: 34 },
+  section: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: colors.surface, padding: 18, borderRadius: 18, marginTop: 10, borderWidth: 1, borderColor: colors.border }, sectionTitle: { color: colors.ink, fontSize: 16, fontWeight: '700' }, arrow: { fontSize: 22, color: colors.primary }, back: { color: colors.primary, paddingVertical: 8 },
+  filterBar: { flexGrow: 0, height: 46, marginTop: 2, marginBottom: 14 }, filter: { paddingHorizontal: 14, paddingVertical: 10, alignSelf: 'flex-start', borderRadius: 12, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border }, selected: { backgroundColor: colors.primary, borderColor: colors.primary }, white: { color: 'white', fontWeight: '600', fontSize: 12 }, total: { fontSize: 12, color: colors.muted, marginBottom: 12 }, list: { paddingBottom: 28, gap: 12 },
+  card: { backgroundColor: colors.surface, padding: 18, borderRadius: 20, borderWidth: 1, borderColor: colors.border }, person: { flexDirection: 'row', gap: 12, alignItems: 'center', marginBottom: 16 }, photo: { width: 48, height: 48, borderRadius: 16 }, initial: { backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center' }, email: { color: colors.ink, fontWeight: '700', fontSize: 15 }, date: { fontSize: 11, color: colors.muted, marginTop: 5 }, detail: { color: '#5D756C', fontSize: 13, lineHeight: 20, marginBottom: 8 },
+  editButton: { flexDirection: 'row', gap: 7, minHeight: 44, paddingVertical: 10, alignItems: 'center', alignSelf: 'flex-start' },
+  actions: { flexDirection: 'row', gap: 10, marginTop: 16 }, action: { flex: 1, minHeight: 46, alignItems: 'center', justifyContent: 'center', paddingVertical: 13, borderRadius: 12 }, approve: { backgroundColor: colors.primary }, reject: { backgroundColor: colors.dangerSoft }, rejectText: { color: colors.danger, fontWeight: '600', fontSize: 12 }, error: { color: colors.danger, fontSize: 13, lineHeight: 20 }, errorBox: { gap: 12, marginBottom: 12, padding: 16, backgroundColor: colors.dangerSoft, borderRadius: 16 }, empty: { textAlign: 'center', color: colors.muted, paddingVertical: 36 }, more: { padding: 18, alignItems: 'center' }, disabled: { opacity: 0.5 },
 });
