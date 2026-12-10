@@ -28,3 +28,5 @@ deploy/**/downloads/
 frontend/android/
 frontend/ios/
 *.log
+*.jks
+*.keystore

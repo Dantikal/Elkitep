@@ -2,13 +2,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { api } from '../../shared/api';
+import { api, Profile } from '../../shared/api';
 import { colors } from '../../shared/theme';
 
 export type EditableAccount = { id: number; email: string; study_number: string; full_name?: string };
-export function UserAccountEditor({ account, token, onClose, onSaved }: { account: EditableAccount; token: string; onClose: () => void; onSaved: () => void }) {
+export function UserAccountEditor({ account, token, onClose, onSaved, onSelfSaved }: { account: EditableAccount; token: string; onClose: () => void; onSaved: () => void; onSelfSaved?: (user: Profile, token: string) => Promise<void> }) {
   const [original, setOriginal] = useState(account);
   const [name, setName] = useState(account.full_name ?? '');
+  const [studyNumber, setStudyNumber] = useState(account.study_number);
   const [email, setEmail] = useState(account.email);
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
@@ -24,15 +25,15 @@ export function UserAccountEditor({ account, token, onClose, onSaved }: { accoun
   const offset = useRef(0);
   const insets = useSafeAreaInsets();
   const sensitive = email.trim().toLowerCase() !== original.email || password.length > 0;
-  const changed = name.trim() !== (original.full_name ?? '') || email.trim().toLowerCase() !== original.email || password.length > 0;
+  const changed = name.trim() !== (original.full_name ?? '') || (!!onSelfSaved && studyNumber.trim() !== original.study_number) || email.trim().toLowerCase() !== original.email || password.length > 0;
   useEffect(() => {
     let active = true; setLoading(true); setError('');
-    api<EditableAccount>(`admin/users/${account.id}`, {}, token).then(value => {
-      if (active) { setOriginal(value); setName(value.full_name ?? ''); setEmail(value.email); setReady(true); }
+    api<EditableAccount>(onSelfSaved ? 'me' : `admin/users/${account.id}`, {}, token).then(value => {
+      if (active) { setOriginal(value); setName(value.full_name ?? ''); setStudyNumber(value.study_number); setEmail(value.email); setReady(true); }
     }).catch(e => { if (active) setError(e instanceof Error ? e.message : 'Маалымат жүктөлгөн жок.'); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [account.id, token, revision]);
+  }, [account.id, token, revision, !!onSelfSaved]);
   const reveal = useCallback(() => {
     const input = TextInput.State.currentlyFocusedInput();
     if (!input) return;
@@ -53,11 +54,18 @@ export function UserAccountEditor({ account, token, onClose, onSaved }: { accoun
     if (sensitive && !operatorPassword) { setError('Өзгөртүүнү ырастоо үчүн өзүңүздүн сырсөзүңүздү киргизиңиз.'); return; }
     const body: Record<string, string> = {};
     if (name.trim() !== (original.full_name ?? '')) body.full_name = name.trim();
+    if (onSelfSaved && studyNumber.trim() !== original.study_number) body.study_number = studyNumber.trim();
     if (email.trim().toLowerCase() !== original.email) body.email = email.trim().toLowerCase();
     if (password) body.new_password = password;
     if (sensitive) body.operator_password = operatorPassword;
     saving.current = true; setBusy(true);
-    try { await api(`admin/users/${account.id}`, { method: 'PATCH', body: JSON.stringify(body) }, token); onSaved(); }
+    try {
+      if (onSelfSaved) {
+        const result = await api<{ user: Profile; token: string }>('me', { method: 'PATCH', body: JSON.stringify(body) }, token);
+        await onSelfSaved(result.user, result.token);
+      } else await api(`admin/users/${account.id}`, { method: 'PATCH', body: JSON.stringify(body) }, token);
+      onSaved();
+    }
     catch (e) { setError(e instanceof Error ? e.message : 'Сакталган жок.'); }
     finally { saving.current = false; setBusy(false); }
   }
@@ -70,13 +78,14 @@ export function UserAccountEditor({ account, token, onClose, onSaved }: { accoun
       <ScrollView ref={scroll} style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 20 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="none" onScroll={event => { offset.current = event.nativeEvent.contentOffset.y; }} scrollEventThrottle={16} onLayout={() => { if (Keyboard.isVisible()) requestAnimationFrame(reveal); }}>
         {loading && <ActivityIndicator color={colors.primary} />}
         {field('Аты-жөнү', name, setName)}
+        {onSelfSaved && field('Окуу номери', studyNumber, setStudyNumber)}
         {field('Gmail / Email — кирүү логини', email, setEmail)}
-        <Text style={s.hint}>Почта же сырсөз өзгөрсө, колдонуучу аккаунтка кайра кирет.</Text>
+        <Text style={s.hint}>{onSelfSaved ? 'Почта же сырсөз өзгөрсө, башка түзмөктөрдөн кайра кирүү керек.' : 'Почта же сырсөз өзгөрсө, колдонуучу аккаунтка кайра кирет.'}</Text>
         {field('Жаңы сырсөз', password, setPassword, true)}
         <Text style={s.hint}>Сырсөздү өзгөртпөсөңүз, бул талааны бош калтырыңыз.</Text>
         {field('Жаңы сырсөздү кайталаңыз', confirm, setConfirm, true)}
         {field('Сиздин учурдагы сырсөзүңүз', operatorPassword, setOperatorPassword, true)}
-        <Text style={s.hint}>Почта же сырсөз өзгөрсө, ырастоо үчүн өзүңүздүн сырсөзүңүз керек. Колдонуучунун эски сырсөзү талап кылынбайт.</Text>
+        <Text style={s.hint}>{onSelfSaved ? 'Почта же сырсөз өзгөрсө, учурдагы сырсөзүңүз менен ырастаңыз.' : 'Почта же сырсөз өзгөрсө, ырастоо үчүн өзүңүздүн сырсөзүңүз керек. Колдонуучунун эски сырсөзү талап кылынбайт.'}</Text>
         {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
         {!loading && !ready && <Pressable onPress={() => setRevision(value => value + 1)}><Text style={s.link}>Кайра жүктөө</Text></Pressable>}
       </ScrollView>

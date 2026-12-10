@@ -25,6 +25,49 @@ class UserAccountManagementTests(APITestCase):
         return User.objects.create_user(username=name, email=f'{name}@gmail.com', study_number=name, military_unit='2022',
             password=self.password, status='approved', **fields)
 
+    def test_global_directory_search_is_admin_only(self):
+        self.client.force_authenticate(self.admin)
+        for query in ['STUDENT', 'student@gmail']:
+            response = self.client.get('/api/auth/admin/unit-users/', {'search': query})
+            self.assertEqual(response.status_code, 200)
+            self.assertIn(self.student.pk, [row['id'] for row in response.data])
+            self.assertNotIn(self.admin.pk, [row['id'] for row in response.data])
+        self.client.force_authenticate(self.user('deputy-search', role='deputy'))
+        self.assertNotEqual(self.client.get('/api/auth/admin/unit-users/', {'search': 'student'}).status_code, 200)
+
+    def test_users_and_admins_can_edit_own_profile(self):
+        for user in (self.student, self.admin):
+            old_token, _ = Token.objects.get_or_create(user=user)
+            self.client.force_authenticate(user)
+            denied = self.client.patch('/api/auth/me/', {'email': f'changed-{user.pk}@gmail.com', 'operator_password': 'wrong'}, format='json')
+            self.assertEqual(denied.status_code, 400)
+            forbidden = self.client.patch('/api/auth/me/', {'role': 'deputy'}, format='json')
+            self.assertEqual(forbidden.status_code, 400)
+            duplicate = self.client.patch('/api/auth/me/', {'study_number': self.head.study_number}, format='json')
+            self.assertEqual(duplicate.status_code, 400)
+            response = self.client.patch('/api/auth/me/', {'full_name': 'Жаңы ат', 'study_number': f'number-{user.pk}', 'email': f'changed-{user.pk}@gmail.com', 'operator_password': self.password}, format='json')
+            self.assertEqual(response.status_code, 200, response.data)
+            self.assertEqual(response.data['user']['full_name'], 'Жаңы ат')
+            self.assertEqual(response.data['user']['study_number'], f'number-{user.pk}')
+            self.assertNotEqual(response.data['token'], old_token.key)
+            self.assertFalse(Token.objects.filter(key=old_token.key).exists())
+
+    def test_delete_respects_management_scope(self):
+        deputy = self.user('deputy-delete', role='deputy')
+        other_unit = self.user('other-unit')
+        other_unit.military_unit = '2021'; other_unit.save()
+        self.client.force_authenticate(self.head)
+        self.assertEqual(self.client.delete(f'/api/auth/admin/users/{self.other_student.pk}/').status_code, 404)
+        self.assertEqual(self.client.delete(f'/api/auth/admin/users/{self.student.pk}/').status_code, 204)
+        self.assertFalse(User.objects.filter(pk=self.student.pk).exists())
+        self.client.force_authenticate(deputy)
+        for protected in (other_unit, deputy, self.admin):
+            self.assertEqual(self.client.delete(f'/api/auth/admin/users/{protected.pk}/').status_code, 404)
+        self.assertEqual(self.client.delete(f'/api/auth/admin/users/{self.other_student.pk}/').status_code, 204)
+        self.client.force_authenticate(self.admin)
+        self.assertEqual(self.client.delete(f'/api/auth/admin/users/{self.admin.pk}/').status_code, 404)
+        self.assertEqual(self.client.delete(f'/api/auth/admin/users/{other_unit.pk}/').status_code, 204)
+
     def test_admin_changes_email_name_and_password_and_revokes_old_session(self):
         token = Token.objects.create(user=self.student)
         self.client.force_authenticate(self.admin)

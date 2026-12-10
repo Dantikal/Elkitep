@@ -26,6 +26,7 @@ class DecisionSerializer(serializers.Serializer):
 
 class UserAccountUpdateSerializer(serializers.Serializer):
     full_name = serializers.CharField(required=False, allow_blank=True, max_length=150)
+    study_number = serializers.CharField(required=False, max_length=50)
     email = serializers.EmailField(required=False, max_length=254)
     new_password = serializers.CharField(required=False, write_only=True, trim_whitespace=False, max_length=128)
     operator_password = serializers.CharField(required=False, write_only=True, trim_whitespace=False, max_length=4096)
@@ -36,10 +37,18 @@ class UserAccountUpdateSerializer(serializers.Serializer):
             raise serializers.ValidationError('Бул почта башка аккаунтта колдонулат.')
         return value
 
+    def validate_study_number(self, value):
+        value = value.strip()
+        if User.objects.filter(study_number__iexact=value).exclude(pk=self.instance.pk).exists():
+            raise serializers.ValidationError('Бул окуу номери башка аккаунтта колдонулат.')
+        return value
+
     def validate(self, attrs):
+        if 'study_number' in attrs and not self.context.get('allow_study_number'):
+            raise serializers.ValidationError('Окуу номерин бул жерден өзгөртүүгө болбойт.')
         if set(self.initial_data) - set(self.fields):
             raise serializers.ValidationError('Аты-жөнүн, почтаны жана сырсөздү гана өзгөртүүгө болот.')
-        if not any(field in attrs for field in ('full_name', 'email', 'new_password')):
+        if not any(field in attrs for field in ('full_name', 'study_number', 'email', 'new_password')):
             raise serializers.ValidationError('Өзгөртүлө турган маалыматты киргизиңиз.')
         sensitive = 'new_password' in attrs or ('email' in attrs and attrs['email'] != self.instance.email)
         if sensitive and not self.context['request'].user.check_password(attrs.get('operator_password', '')):

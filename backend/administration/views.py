@@ -13,9 +13,10 @@ from accounts.units import MILITARY_UNITS
 from .permissions import IsAdministrator, CanReviewApplications, reviewable_applications
 from .serializers import ApplicationSerializer, DecisionSerializer
 from .serializers import UserAccountUpdateSerializer
-from django.contrib.admin.models import LogEntry, CHANGE
+from django.contrib.admin.models import LogEntry, CHANGE, DELETION
 from django.contrib.contenttypes.models import ContentType
 from django.db import IntegrityError
+from django.db.models import Q
 import json
 from accounts.throttling import AccountEditThrottle
 from accounts.module_results import learning_results
@@ -29,6 +30,18 @@ class UserAccountView(APIView):
         user = get_object_or_404(reviewable_applications(request.user).select_related('registration_course'), pk=pk)
         learning = learning_results([user], request.user)
         return Response({**ApplicationSerializer(user, context={'learning': learning}).data, 'learning': learning[user.pk]})
+
+    @transaction.atomic
+    def delete(self, request, pk):
+        user = get_object_or_404(reviewable_applications(request.user).select_for_update(), pk=pk)
+        if user.registration_course_id and not request.user.is_superuser and request.user.role == 'course_head':
+            course = get_object_or_404(CourseSection.objects.select_for_update(), pk=user.registration_course_id)
+            if course.owner_id != request.user.id:
+                raise Http404
+        LogEntry.objects.create(user_id=request.user.pk, content_type=ContentType.objects.get_for_model(User),
+            object_id=str(user.pk), object_repr=user.email[:200], action_flag=DELETION, change_message='')
+        user.delete()
+        return Response(status=204)
 
     @transaction.atomic
     def patch(self, request, pk):
@@ -141,13 +154,17 @@ class UnitUsersAdminView(APIView):
     permission_classes = [CanReviewApplications]
     def get(self, request):
         unit = request.query_params.get('military_unit', '')
-        if unit not in MILITARY_UNITS:
+        search = request.query_params.get('search', '').strip()
+        if not unit and search and request.user.is_superuser:
+            users = User.objects.filter(is_staff=False, is_superuser=False).filter(Q(study_number__icontains=search) | Q(email__icontains=search)).order_by('study_number')
+        elif unit not in MILITARY_UNITS:
             raise ValidationError({'military_unit': 'Аскер бөлүктү тандаңыз.'})
-        if not request.user.is_superuser and (request.user.role != 'deputy' or unit != request.user.military_unit):
-            raise Http404
-        users = User.objects.filter(military_unit=unit, is_staff=False, is_superuser=False).order_by('study_number')
-        if not request.user.is_superuser:
-            users = users.exclude(role='deputy')
+        else:
+            if not request.user.is_superuser and (request.user.role != 'deputy' or unit != request.user.military_unit):
+                raise Http404
+            users = User.objects.filter(military_unit=unit, is_staff=False, is_superuser=False).order_by('study_number')
+            if not request.user.is_superuser:
+                users = users.exclude(role='deputy')
         users = list(users)
         learning = learning_results(users, request.user)
         return Response([{

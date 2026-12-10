@@ -64,7 +64,6 @@ export function AuthScreen({ onLogin }: Props) {
     return () => { active = false; };
   }, [tab, coursesRevision]);
   const [focusedLabel, setFocusedLabel] = useState<string | null>(null);
-  const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState(''); const [password, setPassword] = useState('');
   const [visiblePasswords, setVisiblePasswords] = useState<Record<string, boolean>>({});
   const [confirm, setConfirm] = useState(''); const [number, setNumber] = useState('');
@@ -96,11 +95,11 @@ export function AuthScreen({ onLogin }: Props) {
         const form = new FormData();
         const role = trainingCategory === 'deputy' ? 'deputy' : registrationRole!;
         const category = trainingCategory === 'deputy' ? 'officers' : trainingCategory!;
-        form.append('full_name', fullName.trim()); form.append('role', role); form.append('training_category', category); form.append('email', email.trim()); form.append('password', password); form.append('study_number', number.trim()); form.append('military_unit', unit.trim());
+        form.append('role', role); form.append('training_category', category); form.append('email', email.trim()); form.append('password', password); form.append('study_number', number.trim()); form.append('military_unit', unit.trim());
         if (role === 'user' && registrationCourse !== null) form.append('registration_course', String(registrationCourse));
         form.append('photo', { uri: photo!.uri, name: photo!.fileName || 'profile.jpg', type: photo!.mimeType || 'image/jpeg' } as unknown as Blob);
         const result = await api<{ message: string }>('register', { method: 'POST', body: form });
-        setFullName(''); setSuccess(result.message); setVisiblePasswords({}); setPassword(''); setConfirm(''); setPhoto(null); setNumber(''); setUnit(''); setTrainingCategory(null); setRegistrationRole(null); setRegistrationCourse(null); setTab('login');
+        setSuccess(result.message); setVisiblePasswords({}); setPassword(''); setConfirm(''); setPhoto(null); setNumber(''); setUnit(''); setTrainingCategory(null); setRegistrationRole(null); setRegistrationCourse(null); setTab('login');
       }
     } catch (e) { setError(e instanceof Error ? e.message : 'Ката кетти.'); }
     finally { setBusy(false); }
@@ -120,7 +119,6 @@ export function AuthScreen({ onLogin }: Props) {
       <Text style={s.heading}>{tab === 'login' ? 'Кош келиңиз!' : 'Каттоо өтүнмөсү'}</Text><Text style={s.hint}>{tab === 'login' ? 'Билим берүү платформаңызга кириңиз' : 'Өтүнмөңүз текшерүүгө жөнөтүлөт'}</Text>
       {success ? <Text accessibilityRole="alert" style={s.success}>{success}</Text> : null}
       {tab === 'register' && <>
-        {field('Аты-жөнү (милдеттүү эмес)', fullName, setFullName)}
         <ChoiceField label="Категория" value={trainingCategory} disabled={busy} onChange={value => { setTrainingCategory(value as NonNullable<typeof trainingCategory>); setRegistrationRole(null); setRegistrationCourse(null); }} options={[{ value: 'officers', label: 'Офицерлер' }, { value: 'warrant-sergeants', label: 'Прапорщиктер жана сержанттар' }, { value: 'deputy', label: 'Аскер бөлүгүнүн күжүрмөн даярдоо боюнча орун басары' }]} />
         {hasTrainingCategory && <ChoiceField key={trainingCategory} initiallyOpen label="Сиз кимсиз?" value={registrationRole} disabled={busy} onChange={value => { setRegistrationRole(value as NonNullable<typeof registrationRole>); setRegistrationCourse(null); }} options={[{ value: 'doctor', label: 'Дарыгер' }, { value: 'course_head', label: 'Окутуучу', description: 'Курстун башчысы' }, { value: 'user', label: 'Окуучу' }]} />}
         {field('Окуу номери', number, setNumber)}

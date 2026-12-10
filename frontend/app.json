@@ -2,7 +2,7 @@
   "expo": {
     "name": "КУТ БИЛИМ 1.0",
     "slug": "kut-bilim",
-    "version": "1.1.6",
+    "version": "1.1.8",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "ios": {
@@ -16,7 +16,7 @@
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#00402b"
       },
-      "versionCode": 9
+      "versionCode": 11
     },
     "plugins": [
       [

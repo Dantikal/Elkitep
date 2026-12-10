@@ -6,6 +6,10 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.exceptions import PermissionDenied
+from django.db import IntegrityError, transaction
+from rest_framework.exceptions import ValidationError
+from administration.serializers import UserAccountUpdateSerializer
+from .throttling import AccountEditThrottle
 from .models import User
 from .serializers import RegistrationSerializer, ProfileSerializer
 from .throttling import LoginIPThrottle, LoginAccountThrottle, RegistrationIPThrottle, RegistrationAccountThrottle
@@ -37,8 +41,39 @@ class LoginView(APIView):
         return Response({"token": token.key, "user": ProfileSerializer(user).data})
 
 class MeView(APIView):
+    throttle_classes = [AccountEditThrottle]
     def get(self, request):
         return Response(ProfileSerializer(request.user).data)
+
+    @transaction.atomic
+    def patch(self, request):
+        user = User.objects.select_for_update().get(pk=request.user.pk)
+        serializer = UserAccountUpdateSerializer(user, data=request.data, context={'request': request, 'allow_study_number': True})
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        fields = []
+        if 'full_name' in data:
+            user.first_name, user.last_name = data['full_name'], ''
+            fields += ['first_name', 'last_name']
+        if 'study_number' in data:
+            user.study_number = data['study_number']; fields.append('study_number')
+        sensitive = False
+        if 'email' in data and data['email'] != user.email:
+            user.email = data['email']; fields.append('email'); sensitive = True
+        if 'new_password' in data:
+            user.set_password(data['new_password']); fields.append('password'); sensitive = True
+        try:
+            if fields:
+                user.save(update_fields=fields)
+        except IntegrityError:
+            raise ValidationError({'detail': 'Почта же окуу номери башка аккаунтта колдонулат.'})
+        if sensitive:
+            Token.objects.filter(user=user).delete()
+            token = Token.objects.create(user=user).key
+        else:
+            token, _ = Token.objects.get_or_create(user=user)
+            token = token.key
+        return Response({'user': ProfileSerializer(user).data, 'token': token})
 
 class PhotoView(APIView):
     def get(self, request):

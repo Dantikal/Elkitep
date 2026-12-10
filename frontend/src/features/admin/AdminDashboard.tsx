@@ -11,6 +11,7 @@ import { ModuleDot } from '../../shared/components/LearningReport';
 import { colors } from '../../shared/theme';
 import { DirectoryControls, DirectoryRole, DirectorySort } from './DirectoryControls';
 import { EmptyState, FilterTabs, NavigationCard, SearchField, StatusBadge } from '../../shared/components/Interface';
+import { confirmDelete } from '../../shared/components/AdminActions';
 
 type Application = { modules_passed?: boolean; role: Profile['role']; id: number; email: string; full_name?: string; study_number: string; military_unit: string; training_category: Profile['training_category']; status: 'pending' | 'approved' | 'rejected'; date_joined: string; has_photo: boolean; registration_course_title: string | null };
 type Page = { count: number; next: string | null; results: Application[] };
@@ -23,6 +24,7 @@ const filters = [{ value: 'pending', label: 'Күтүүдө' }, { value: 'approv
 
 export function AdminDashboard({ token, user, onLogout, onBack }: { token: string; user: Profile; onLogout: () => Promise<void>; onBack: () => void }) {
   const applicationsOnly = !user.is_superuser;
+  const isDeputy = !user.is_superuser && user.role === 'deputy';
   const [selectedPerson, setSelectedPerson] = useState<UnitUser | null>(null);
   const [teamOpen, setTeamOpen] = useState(false);
   const [editingAccount, setEditingAccount] = useState<EditableAccount | null>(null);
@@ -49,6 +51,9 @@ export function AdminDashboard({ token, user, onLogout, onBack }: { token: strin
   const [selectedUnit, setSelectedUnit] = useState<string | null>(null);
   const [deputyGroups, setDeputyGroups] = useState<DeputyGroup[]>([]);
   const [unitUsers, setUnitUsers] = useState<UnitUser[]>([]);
+  const [searchUsers, setSearchUsers] = useState<UnitUser[]>([]);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchError, setSearchError] = useState('');
   const [unitUsersLoading, setUnitUsersLoading] = useState(false); const [unitUsersError, setUnitUsersError] = useState(''); const [unitUsersRevision, setUnitUsersRevision] = useState(0);
   const [filter, setFilter] = useState<string>('pending');
   const [items, setItems] = useState<Application[]>([]);
@@ -87,6 +92,19 @@ export function AdminDashboard({ token, user, onLogout, onBack }: { token: strin
     return () => { active = false; };
   }, [usersSectionOpen, selectedUnit, token, unitUsersRevision]);
   useEffect(() => {
+    const search = userQuery.trim();
+    if (!usersSectionOpen || selectedUnit || !search) { setSearchUsers([]); setSearchLoading(false); setSearchError(''); return; }
+    let active = true;
+    setSearchUsers([]); setSearchLoading(true); setSearchError('');
+    const timer = setTimeout(() => {
+      api<UnitUser[]>(`admin/unit-users?search=${encodeURIComponent(search)}`, {}, token)
+        .then(rows => { if (active) setSearchUsers(rows); })
+        .catch(e => { if (active) setSearchError(e instanceof Error ? e.message : 'Издөө ишке ашкан жок.'); })
+        .finally(() => { if (active) setSearchLoading(false); });
+    }, 300);
+    return () => { active = false; clearTimeout(timer); };
+  }, [usersSectionOpen, selectedUnit, userQuery, token]);
+  useEffect(() => {
     if (!quizResultsOpen || quizUnit !== null) return;
     api<string[]>('admin/quiz-results/units', {}, token).then(setQuizUnits).catch(e => setError(e instanceof Error ? e.message : 'Жыйынтыктар жүктөлгөн жок.'));
   }, [quizResultsOpen, quizUnit, token]);
@@ -114,6 +132,7 @@ export function AdminDashboard({ token, user, onLogout, onBack }: { token: strin
     setError('');
     if (cancelledOpen) setCancelledOpen(false);
     else if (section && !applicationsOnly) setSection(false);
+    else if (usersSectionOpen && isDeputy) { setUsersSectionOpen(false); setSelectedUnit(null); setTeamOpen(false); setUserQuery(''); setUserFilter('all'); setSection(true); }
     else if (usersSectionOpen && teamOpen) { setTeamOpen(false); setUserQuery(''); setUserFilter('all'); }
     else if (usersSectionOpen && selectedUnit) { setSelectedUnit(null); setUserQuery(''); setUserFilter('all'); }
     else if (usersSectionOpen) { setUsersSectionOpen(false); setUserQuery(''); }
@@ -122,7 +141,7 @@ export function AdminDashboard({ token, user, onLogout, onBack }: { token: strin
     else if (quizResultsOpen && quizUnit !== null) setQuizUnit(null);
     else if (quizResultsOpen) setQuizResultsOpen(false);
     else onBack();
-  }, [saving, cancelledOpen, section, applicationsOnly, usersSectionOpen, selectedUnit, teamOpen, quizResultsOpen, quizReportUserId, quizCategory, quizUnit, onBack]);
+  }, [saving, cancelledOpen, section, applicationsOnly, isDeputy, usersSectionOpen, selectedUnit, teamOpen, quizResultsOpen, quizReportUserId, quizCategory, quizUnit, onBack]);
   useEffect(() => {
     const listener = BackHandler.addEventListener('hardwareBackPress', () => { goBack(); return true; });
     return () => listener.remove();
@@ -148,6 +167,16 @@ export function AdminDashboard({ token, user, onLogout, onBack }: { token: strin
     } catch (e) { setError(e instanceof Error ? e.message : 'Ката кетти.'); }
     finally { decisionInProgress.current = false; setSaving(null); }
   }
+  async function deletePerson(item: UnitUser) {
+    if (saving !== null || !await confirmDelete(`«${item.full_name || item.study_number}» колдонуучусун өчүрөсүзбү? Анын окуу жыйынтыктары жана башка жеке маалыматтары да өчүрүлөт. Бул аракетти артка кайтаруу мүмкүн эмес.${item.role === 'course_head' ? ' Ага таандык курстар жетекчисиз калат.' : ''}`)) return;
+    setSaving(item.id); setError('');
+    try {
+      await api(`admin/users/${item.id}`, { method: 'DELETE' }, token);
+      setSelectedPerson(null); setUnitUsersRevision(value => value + 1);
+      if (section) await load();
+    } catch (e) { Alert.alert('Өчүрүү мүмкүн болгон жок', e instanceof Error ? e.message : 'Кайра аракет кылыңыз.'); }
+    finally { setSaving(null); }
+  }
   function confirmDecision(item: Application, decision: 'approved' | 'rejected') {
     Alert.alert(decision === 'approved' ? 'Өтүнмөнү ырастоо' : 'Өтүнмөнү четке кагуу', item.email, [
       { text: 'Жокко чыгаруу', style: 'cancel' },
@@ -162,7 +191,7 @@ export function AdminDashboard({ token, user, onLogout, onBack }: { token: strin
     return item.training_category === 'officers' ? 'Офицер' : 'Прапорщик / сержант';
   }
   return <View style={s.root}>
-    {selectedPerson && <UserDetails key={selectedPerson.id} person={selectedPerson} unit={selectedUnit ?? undefined} token={token} roleTitle={roleTitle(selectedPerson)} teamCount={unitUsers.filter(item => item.role !== 'deputy').length} onClose={() => setSelectedPerson(null)} onTeam={() => { setSelectedPerson(null); setTeamOpen(true); setUserQuery(''); setUserFilter('all'); }} onEdit={() => { setEditingAccount(selectedPerson); setSelectedPerson(null); }} />}
+    {selectedPerson && <UserDetails key={selectedPerson.id} person={selectedPerson} unit={selectedUnit ?? undefined} token={token} roleTitle={roleTitle(selectedPerson)} teamCount={unitUsers.filter(item => item.role !== 'deputy').length} deleting={saving === selectedPerson.id} onDelete={() => { void deletePerson(selectedPerson); }} onClose={() => { if (saving === null) setSelectedPerson(null); }} onTeam={() => { setSelectedPerson(null); setTeamOpen(true); setUserQuery(''); setUserFilter('all'); }} onEdit={() => { setEditingAccount(selectedPerson); setSelectedPerson(null); }} />}
     {editingAccount && <UserAccountEditor key={editingAccount.id} account={editingAccount} token={token} onClose={() => setEditingAccount(null)} onSaved={() => { setEditingAccount(null); setUnitUsersRevision(value => value + 1); if (section) void load(); Alert.alert('Маалымат сакталды', 'Почта же сырсөз өзгөртүлгөн болсо, колдонуучу кайра кириши керек.'); }} />}
 
     <View style={s.header}>
@@ -174,6 +203,7 @@ export function AdminDashboard({ token, user, onLogout, onBack }: { token: strin
     {cancelledOpen ? <CancelledReferrals token={token} onBack={() => setCancelledOpen(false)} /> : section ? <>
       <Text style={s.title}>Өтүнмөлөр</Text>
       {applicationsOnly && <Text style={s.detail}>{user.role === 'deputy' ? `Сиздин ${user.military_unit} аскер бөлүгүңүздүн өтүнмөлөрү.` : 'Өз курстарыңызга катталган колдонуучулардын өтүнмөлөрү.'}</Text>}
+      {isDeputy && <NavigationCard title="Колдонуучулар" description="Өз аскер бөлүгүңүздүн колдонуучуларын башкаруу" icon="account-group-outline" onPress={() => { setUserQuery(''); setUserFilter('all'); setUserRoleFilter('all'); setTeamOpen(false); setSelectedUnit(user.military_unit); setSection(false); setUsersSectionOpen(true); }} />}
       <FilterTabs options={filters} value={filter} onChange={setFilter} disabled={saving !== null} />
       {error ? <View style={s.errorBox}><Text accessibilityRole="alert" style={s.error}>{error}</Text><Pressable disabled={loading || saving !== null} onPress={() => load()}><Text style={s.link}>Кайра аракет кылуу</Text></Pressable></View> : null}
       <Text style={s.total}>Өтүнмөлөрдүн саны: {count}</Text>
@@ -181,6 +211,7 @@ export function AdminDashboard({ token, user, onLogout, onBack }: { token: strin
         <Pressable onPress={() => setSelectedPerson(item)} style={s.person}><UserAvatar user={item} token={token} size={48} photoPath={`admin/applications/${item.id}/photo/`} /><View style={{ flex: 1 }}><Text style={s.email}>{item.full_name || item.email}</Text>{!!item.full_name && <Text style={s.caption} numberOfLines={1}>{item.email}</Text>}<Text style={s.date}>{new Date(item.date_joined).toLocaleDateString('ru-RU')}</Text></View><ModuleDot passed={item.modules_passed} /></Pressable>
         <Text style={s.detail}>Курс: {item.registration_course_title ?? 'Администраторго катталган'}</Text>
         <Text style={s.detail}>Роль: {item.role === 'doctor' ? 'Дарыгер' : item.role === 'deputy' ? 'Аскер бөлүгүнүн күжүрмөн даярдоо боюнча орун басары' : item.role === 'course_head' ? 'Курстун башчысы' : 'Колдонуучу'}</Text><Text style={s.detail}>Категория: {item.training_category === 'officers' ? 'Офицерлер' : 'Прапорщиктер жана сержанттар'}</Text><Text style={s.detail}>Окуу номери: {item.study_number}</Text><Text style={s.detail}>Аскер бөлүк: {item.military_unit}</Text><StatusBadge status={item.status} /><Pressable accessibilityRole="button" accessibilityLabel={`${item.study_number}: аккаунтту өзгөртүү`} onPress={() => setEditingAccount(item)} style={s.editButton}><MaterialCommunityIcons name="pencil-outline" size={17} color={colors.primary} /><Text style={s.link}>Маалыматты өзгөртүү</Text></Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel={`${item.study_number}: колдонуучуну өчүрүү`} disabled={saving !== null || loading} onPress={() => { void deletePerson(item); }} style={s.editButton}><MaterialCommunityIcons name="delete-outline" size={17} color={colors.danger} /><Text style={{ color: colors.danger, fontWeight: '600' }}>Колдонуучуну өчүрүү</Text></Pressable>
         {saving === item.id ? <ActivityIndicator color="#193f31" style={{ padding: 12 }} /> : <View style={s.actions}>{item.status !== 'approved' && <Pressable accessibilityRole="button" disabled={saving !== null || loading} onPress={() => confirmDecision(item, 'approved')} style={[s.action, s.approve, (saving !== null || loading) && s.disabled]}><Text style={s.white}>Ырастоо</Text></Pressable>}{item.status !== 'rejected' && <Pressable accessibilityRole="button" disabled={saving !== null || loading} onPress={() => confirmDecision(item, 'rejected')} style={[s.action, s.reject, (saving !== null || loading) && s.disabled]}><Text style={s.rejectText}>Четке кагуу</Text></Pressable>}</View>}
       </View>} />
     </> : quizResultsOpen ? <View style={s.unitUsersPage}>
@@ -197,7 +228,7 @@ export function AdminDashboard({ token, user, onLogout, onBack }: { token: strin
     </View> : usersSectionOpen ? <View style={s.unitUsersPage}>
       <Text style={s.eyebrow}>{selectedUnit ? 'АСКЕР БӨЛҮК' : 'АДМИНИСТРАЦИЯ'}</Text>
       <View style={s.pageHeading}><View style={{ flex: 1 }}><Text style={s.title}>{selectedUnit ?? 'Колдонуучулар'}</Text><Text style={s.caption}>{selectedUnit ? (teamOpen ? 'Бөлүктүн кызматкерлери' : unitLeaders.length ? 'Жетекчини тандаңыз → кызматкерлер' : 'Жетекчи катталган эмес · кызматкерлер') : 'Аскер бөлүктү тандаңыз'}</Text></View><Pressable accessibilityRole="button" accessibilityLabel="Тизмени жаңылоо" disabled={unitUsersLoading} onPress={() => setUnitUsersRevision(value => value + 1)} style={s.iconButton}>{unitUsersLoading ? <ActivityIndicator color={colors.primary} /> : <MaterialCommunityIcons name="refresh" size={22} color={colors.primary} />}</Pressable></View>
-      <View style={s.searchWrap}><SearchField value={userQuery} onChange={setUserQuery} placeholder={selectedUnit ? 'Окуу номери же Gmail' : 'Аскер бөлүктү издөө'} /></View>
+      <View style={s.searchWrap}><SearchField value={userQuery} onChange={setUserQuery} placeholder={selectedUnit ? 'Аты, окуу номери же почта' : 'Бөлүк, окуу номери же почта'} /></View>
       {selectedUnit && <DirectoryControls status={userFilter} role={userRoleFilter} sort={userSort} descending={sortDescending} count={visibleUsers.length} total={displayedUsers.length} showRoles={showRoleFilter} onStatus={setUserFilter} onRole={setUserRoleFilter} onSort={setUserSort} onDescending={setSortDescending} />}
       {unitUsersError ? <View style={s.errorBox}><Text accessibilityRole="alert" style={s.error}>{unitUsersError}</Text><Pressable accessibilityRole="button" onPress={() => setUnitUsersRevision(value => value + 1)}><Text style={s.link}>Кайра жүктөө</Text></Pressable></View> : <ScrollView ref={usersScroll} style={{ flex: 1 }} contentContainerStyle={s.unitList} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" refreshControl={<RefreshControl refreshing={unitUsersLoading} onRefresh={() => setUnitUsersRevision(value => value + 1)} tintColor={colors.primary} />}>
         {selectedUnit ? <>
@@ -207,8 +238,13 @@ export function AdminDashboard({ token, user, onLogout, onBack }: { token: strin
           </Pressable>)}
           {!unitUsersLoading && !visibleUsers.length && <EmptyState icon={query ? 'magnify' : 'account-group-outline'} title={query || userFilter !== 'all' || (showRoleFilter && userRoleFilter !== 'all') ? 'Колдонуучу табылган жок' : 'Азырынча колдонуучулар жок'} description={query || userFilter !== 'all' || (showRoleFilter && userRoleFilter !== 'all') ? 'Издөө сөзүн же абал чыпкасын өзгөртүңүз.' : 'Катталган колдонуучулар ушул жерден көрүнөт.'} />}
         </> : <>
+          {!!query && searchLoading && <ActivityIndicator color={colors.primary} />}
+          {!!query && !!searchError && <Text accessibilityRole="alert" style={s.error}>{searchError}</Text>}
+          {searchUsers.map(item => <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={`${item.full_name || item.study_number}: маалыматты көрүү`} onPress={() => { setTeamOpen(item.role !== 'deputy'); setUserRoleFilter('all'); setUserFilter('all'); setUnitUsers([]); setSelectedUnit(item.military_unit ?? null); setUserQuery(''); setSelectedPerson(item); }} style={s.userCard}>
+            <View style={s.userTop}><UserAvatar user={item} token={token} size={42} photoPath={`admin/applications/${item.id}/photo/`} /><View style={{ flex: 1, gap: 3 }}><Text style={s.userName}>{item.full_name || item.study_number}</Text><Text style={s.caption}>{item.study_number} · {item.email}</Text><Text style={s.caption}>Аскер бөлүк {item.military_unit}</Text></View><MaterialCommunityIcons name="chevron-right" size={21} color={colors.muted} /></View>
+          </Pressable>)}
           {visibleGroups.map(group => <Pressable key={group.military_unit} accessibilityRole="button" onPress={() => { setTeamOpen(false); setUserRoleFilter('all'); setUnitUsers([]); setSelectedUnit(group.military_unit); setUserQuery(''); setUserFilter('all'); }} style={({ pressed }) => [s.unitCard, pressed && { backgroundColor: colors.primarySoft }]}><View style={s.unitIcon}><MaterialCommunityIcons name="shield-home-outline" size={24} color={colors.primary} /></View><View style={{ flex: 1, gap: 5 }}><Text style={s.unitName}>Аскер бөлүк {group.military_unit}</Text><Text style={s.caption}>{group.deputies.length ? `${group.deputies.length} орун басар · колдонуучуларды көрүү` : 'Колдонуучуларды көрүү'}</Text></View><MaterialCommunityIcons name="chevron-right" size={23} color={colors.muted} /></Pressable>)}
-          {!unitUsersLoading && !visibleGroups.length && <EmptyState icon="magnify" title="Аскер бөлүк табылган жок" description="Бөлүктүн номерин текшерип көрүңүз." />}
+          {!unitUsersLoading && !searchLoading && !searchError && !visibleGroups.length && !searchUsers.length && <EmptyState icon="magnify" title="Эч нерсе табылган жок" description="Бөлүктүн номерин, окуу номерин же почтаны текшерип көрүңүз." />}
         </>}
       </ScrollView>}
     </View> : <ScrollView style={{ flex: 1 }} contentContainerStyle={s.home} showsVerticalScrollIndicator={false}>

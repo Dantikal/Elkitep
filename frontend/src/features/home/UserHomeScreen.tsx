@@ -21,7 +21,7 @@ import { SectionId, trainingSections } from '../training/sections';
 import { colors } from '../../shared/theme';
 import { useAppUpdates } from '../../shared/updates/AppUpdates';
 
-export function UserHomeScreen({ user, token, onLogout }: { user: Profile; token: string; onLogout: () => Promise<void> }) {
+export function UserHomeScreen({ user, token, onLogout, onProfileSaved }: { user: Profile; token: string; onLogout: () => Promise<void>; onProfileSaved: (user: Profile, token: string) => Promise<void> }) {
   const [doctorOpen, setDoctorOpen] = useState(false);
   const [unread, setUnread] = useState(0);
   const [referralsOpen, setReferralsOpen] = useState(false);
@@ -73,7 +73,7 @@ export function UserHomeScreen({ user, token, onLogout }: { user: Profile; token
 
   if (adminOpen && (user.is_superuser || user.role === 'course_head' || user.role === 'deputy')) return <AdminDashboard user={user} token={token} onLogout={onLogout} onBack={() => setAdminOpen(false)} />;
 
-  if (profileOpen) return <ProfileScreen user={user} token={token} onLogout={onLogout} onBack={goBack} />;
+  if (profileOpen) return <ProfileScreen user={user} token={token} onLogout={onLogout} onBack={goBack} onProfileSaved={onProfileSaved} />;
   if (referralsOpen) return <ReferralsScreen token={token} onBack={() => { setReferralsOpen(false); setReferralsUnread(0); void refreshReferrals(); }} />;
   if (achievementsOpen) return <View style={[s.root, { paddingHorizontal: 24, paddingTop: 8 }]}><AchievementsScreen token={token} onBack={() => setAchievementsOpen(false)} /></View>;
   if (aboutOpen) return <AboutScreen token={token} onBack={() => setAboutOpen(false)} />;
